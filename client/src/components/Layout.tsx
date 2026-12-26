@@ -140,6 +140,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     !href.startsWith("http") &&
     (location === href ||
       (href === "/articles" && location.startsWith("/articles")) ||
+      (href === "/resources" && (location === "/library" || location.startsWith("/resources/"))) ||
       (href === "/globe" && location.startsWith("/globe")) ||
       (href === "/shop" && location.startsWith("/shop")) ||
       (href === "/donate" && location.startsWith("/donate")));

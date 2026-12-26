@@ -12,6 +12,7 @@ import { createContext } from "./context";
 import { registerCodexPublisherApi } from "./codexPublisher";
 import { handleStripeWebhook } from "./stripeCheckout";
 import { registerSeoRoutes } from "./seo";
+import { registerLibraryCovers } from "./libraryCovers";
 import { serveStatic, setupVite } from "./vite";
 
 function isPortAvailable(port: number): Promise<boolean> {
@@ -44,6 +45,7 @@ async function startServer() {
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
   registerCodexPublisherApi(app);
   registerStorageProxy(app);
+  registerLibraryCovers(app);
   registerSeoRoutes(app);
   // tRPC API
   app.use(

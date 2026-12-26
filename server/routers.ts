@@ -1444,6 +1444,7 @@ export const appRouter = router({
     getFeatured: publicProcedure.query(async () => {
       return (await db.getFeaturedNewsArticle()) ?? null;
     }),
+    featureOptions: dashboardProcedure.query(async () => db.getNewsFeatureOptions()),
     getById: publicProcedure
       .input(
         z.object({
@@ -1613,20 +1614,29 @@ export const appRouter = router({
         };
       }),
     setFeatured: dashboardProcedure
-      .input(z.object({ id: z.number().int().positive() }))
+      .input(z.object({ id: z.number().int().positive().nullable() }))
       .mutation(async ({ input, ctx }) => {
+        if (input.id === null) {
+          await db.setFeaturedNewsArticle(null);
+          await logAdminAction(ctx, {
+            action: "news.clear_featured",
+            targetType: "news_article",
+            metadata: { mode: "latest" },
+          });
+          return { success: true };
+        }
+
         const article = await db.getNewsArticleById(input.id, true);
         if (!article)
           throw new TRPCError({
             code: "NOT_FOUND",
             message: "News article not found",
           });
-        if (!article.isPublished) {
+        if (!article.isPublished || article.status !== "published")
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: "Only published news articles can be featured",
           });
-        }
 
         await db.setFeaturedNewsArticle(input.id);
         await logAdminAction(ctx, {

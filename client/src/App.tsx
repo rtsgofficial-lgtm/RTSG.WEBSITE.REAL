@@ -22,6 +22,7 @@ const ArticleEdit = lazy(() => import("./pages/ArticleEdit"));
 const About = lazy(() => import("./pages/About"));
 const Contact = lazy(() => import("./pages/Contact"));
 const Resources = lazy(() => import("./pages/Resources"));
+const Library = lazy(() => import("./pages/Library"));
 const PdfReader = lazy(() => import("./pages/PdfReader"));
 const Shop = lazy(() => import("./pages/Shop"));
 const ShopProduct = lazy(() => import("./pages/ShopProduct"));
@@ -78,6 +79,7 @@ function AdminRouter() {
       <Route path="/contact" component={Contact} />
       <Route path="/resources/pdf" component={PdfReader} />
       <Route path="/resources" component={Resources} />
+      <Route path="/library" component={Library} />
       <Route path="/minecraft" component={Minecraft} />
       <Route path="/rules" component={Rules} />
       <Route path="/shop/:productId" component={ShopProduct} />
@@ -117,6 +119,7 @@ function PublicRouter() {
       <Route path="/contact" component={Contact} />
       <Route path="/resources/pdf" component={PdfReader} />
       <Route path="/resources" component={Resources} />
+      <Route path="/library" component={Library} />
       <Route path="/minecraft" component={Minecraft} />
       <Route path="/rules" component={Rules} />
       <Route path="/shop/:productId" component={ShopProduct} />
@@ -147,6 +150,9 @@ function ConstructionRouter() {
       <Route path="/login" component={Login} />
       <Route path="/forgot-password" component={ForgotPassword} />
       <Route path="/reset-password" component={ResetPassword} />
+      <Route path="/resources/pdf" component={PdfReader} />
+      <Route path="/resources" component={Resources} />
+      <Route path="/library" component={Library} />
       <Route path="/shop/:productId" component={ShopProduct} />
       <Route path="/shop" component={Shop} />
       <Route path="/minecraft" component={Minecraft} />
@@ -297,7 +303,7 @@ function SiteWidePopup() {
 function App() {
   const [location] = useLocation();
   useLayoutEffect(() => {
-    if ((location === "/" || location === "/about" || location.startsWith("/archive")) && !window.location.hash) {
+    if ((location === "/" || location === "/about" || location === "/resources" || location === "/library" || location.startsWith("/archive")) && !window.location.hash) {
       window.scrollTo({ top: 0, behavior: "instant" });
     }
   }, [location]);

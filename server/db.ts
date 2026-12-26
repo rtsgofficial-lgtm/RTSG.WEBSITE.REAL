@@ -1283,7 +1283,7 @@ export async function getNewsArticles(
   if (whereClause) query.where(whereClause);
 
   const result = await query
-    .orderBy(desc(newsArticles.isFeatured), desc(sql`COALESCE(${newsArticles.publishedAt}, ${newsArticles.createdAt})`))
+    .orderBy(desc(newsArticles.isFeatured), desc(sql`COALESCE(${newsArticles.publishedAt}, ${newsArticles.createdAt})`), desc(newsArticles.id))
     .limit(input.limit ?? 50)
     .offset(input.offset ?? 0);
 
@@ -1328,6 +1328,22 @@ export async function getFeaturedNewsArticle() {
     .limit(1);
 
   return result[0] ? hydrateNewsArticle(result[0]) : undefined;
+}
+
+// Keep the editor's selector lightweight and include older published articles
+// beyond the dashboard's current list page.
+export async function getNewsFeatureOptions() {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select({
+    id: newsArticles.id,
+    title: newsArticles.title,
+    isFeatured: newsArticles.isFeatured,
+    publishedAt: newsArticles.publishedAt,
+    createdAt: newsArticles.createdAt,
+  }).from(newsArticles)
+    .where(and(eq(newsArticles.status, "published"), eq(newsArticles.isPublished, true)))
+    .orderBy(desc(newsArticles.isFeatured), desc(sql`COALESCE(${newsArticles.publishedAt}, ${newsArticles.createdAt})`), desc(newsArticles.id));
 }
 
 export async function getNewsArticleById(
@@ -1408,6 +1424,7 @@ export async function updateNewsArticle(
       ...input,
       tags: serializeNewsTags(input.tags),
       isPublished: input.status === "published" && input.isPublished,
+      ...(input.status !== "published" || !input.isPublished ? { isFeatured: false } : {}),
       publishedAt: input.status === "published" && input.isPublished
         ? sql`COALESCE(${newsArticles.publishedAt}, CURRENT_TIMESTAMP)`
         : sql`${newsArticles.publishedAt}`,
@@ -1431,15 +1448,27 @@ export async function deleteNewsArticle(articleId: number) {
   await db.delete(newsArticles).where(eq(newsArticles.id, articleId));
 }
 
-export async function setFeaturedNewsArticle(articleId: number) {
+export async function setFeaturedNewsArticle(articleId: number | null) {
   const db = await getDb();
-  if (!db) return;
+  if (!db) throw new Error("Database is unavailable");
 
-  await db.update(newsArticles).set({ isFeatured: false });
+  if (articleId === null) {
+    await db.update(newsArticles)
+      .set({ isFeatured: false })
+      .where(eq(newsArticles.isFeatured, true));
+    return;
+  }
+  // Switch the pin in one statement instead of temporarily clearing every
+  // row. The publication checks also protect against an unpublish in flight.
   await db
     .update(newsArticles)
-    .set({ isFeatured: true })
-    .where(eq(newsArticles.id, articleId));
+    .set({
+      isFeatured: sql`CASE WHEN ${newsArticles.id} = ${articleId}
+        AND ${newsArticles.isPublished} = TRUE
+        AND ${newsArticles.status} = 'published'
+        THEN TRUE ELSE FALSE END`,
+    })
+    .where(or(eq(newsArticles.isFeatured, true), eq(newsArticles.id, articleId)));
 }
 
 export async function getArticlesByAuthor(authorId: number) {

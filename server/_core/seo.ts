@@ -463,6 +463,14 @@ async function getPageMeta(
     };
   }
 
+  if (pathname === "/library") {
+    return {
+      ...baseMeta,
+      title: "Books | RTSG",
+      description: "A collection of tomes by RTSG.",
+    };
+  }
+
   if (pathname === "/about") {
     return {
       ...baseMeta,
@@ -663,7 +671,7 @@ export function registerSeoRoutes(app: Express) {
       } else {
         const articles = await getArticles(1000);
         const entries = [
-          ...["/", "/articles", "/resources", "/about", "/contact"].map(path =>
+          ...["/", "/articles", "/resources", "/library", "/about", "/contact"].map(path =>
             sitemapEntry(canonicalForPath(path))
           ),
           ...articles.map(article =>

@@ -20,6 +20,8 @@ import {
   User,
 } from "lucide-react";
 import { useState } from "react";
+import NewsWorldClock from "@/components/NewsWorldClock";
+import "./newsHero.css";
 import { Link, useLocation, useRoute } from "wouter";
 import {
   DropdownMenu,
@@ -254,9 +256,61 @@ function NewsMasthead({
   );
 }
 
-function NewsHero() {
+function HeroFeaturedArticle({
+  article,
+  isLoading,
+}: {
+  article: NewsArticleSummary | null;
+  isLoading: boolean;
+}) {
+  if (!article) {
+    return (
+      <div className="news-hero-featured">
+        <div className="news-hero-featured-top">
+          <span className="news-hero-featured-label">Featured Article</span>
+        </div>
+        <p className="news-hero-featured-empty" role="status">
+          {isLoading ? "Loading article…" : "No published articles yet."}
+        </p>
+      </div>
+    );
+  }
+
   return (
-    <section className="relative min-h-[58vh] overflow-hidden border-b border-[#3b0b16] bg-black">
+    <Link
+      href={articleHref(article)}
+      className="news-hero-featured"
+      aria-label={`Featured article: ${article.title}`}
+    >
+      {article.coverImageUrl && (
+        <img
+          src={article.coverImageUrl}
+          alt=""
+          className="news-hero-featured-image"
+          onError={event => { event.currentTarget.style.visibility = "hidden"; }}
+        />
+      )}
+      <div className="news-hero-featured-top">
+        <span className="news-hero-featured-label">Featured Article</span>
+        <ArrowUpRight aria-hidden="true" className="news-hero-featured-arrow" />
+      </div>
+      <div className="news-hero-featured-copy">
+        <p className="news-hero-featured-category">{article.category || "Editorials"}</p>
+        <h2 className="news-hero-featured-title">{article.title}</h2>
+      </div>
+    </Link>
+  );
+}
+
+function NewsHero({
+  article,
+  isLoading,
+}: {
+  article: NewsArticleSummary | null;
+  isLoading: boolean;
+}) {
+  return (
+    <section className="news-hero relative overflow-hidden border-b border-[#3b0b16] bg-black">
       <video
         className="absolute inset-0 h-full w-full object-cover opacity-55"
         autoPlay
@@ -268,17 +322,19 @@ function NewsHero() {
         <source src={NEWS_HERO_VIDEO_SRC} type="video/quicktime" />
         <source src={NEWS_HERO_VIDEO_SRC} type="video/mp4" />
       </video>
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_72%_28%,rgba(150,14,32,0.42),transparent_34%),linear-gradient(115deg,rgba(3,3,4,0.54),rgba(18,8,11,0.7)_46%,rgba(73,9,21,0.32))]" />
-      <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(0,0,0,0.86),rgba(0,0,0,0.24)_52%,rgba(0,0,0,0.62))]" />
-      <div className="absolute inset-x-0 bottom-0 px-4 pb-8 sm:px-6 sm:pb-10 lg:px-8">
-        <div className="relative mx-auto flex max-w-7xl justify-end">
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_72%_28%,rgba(150,14,32,0.42),transparent_34%),linear-gradient(115deg,rgba(3,3,4,0.54),rgba(18,8,11,0.7)_46%,rgba(73,9,21,0.32))]" />
+      <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(90deg,rgba(0,0,0,0.86),rgba(0,0,0,0.24)_52%,rgba(0,0,0,0.62))]" />
+      <NewsWorldClock />
+      <div className="news-hero-content">
+        <HeroFeaturedArticle article={article} isLoading={isLoading} />
+        <div className="news-hero-motto">
           <img
             src={RTSG_LOGO_SRC}
             alt=""
             aria-hidden="true"
-            className="pointer-events-none absolute left-1/2 top-1/2 z-0 h-72 w-72 -translate-x-1/2 -translate-y-1/2 object-contain opacity-35 mix-blend-screen sm:-bottom-12 sm:left-auto sm:right-[-2rem] sm:top-auto sm:h-72 sm:w-72 sm:translate-x-0 sm:translate-y-0 sm:opacity-[0.14] lg:-bottom-20 lg:h-120 lg:w-120"
+            className="pointer-events-none absolute left-1/2 top-1/2 z-0 h-48 w-48 -translate-x-1/2 -translate-y-1/2 object-contain opacity-20 mix-blend-screen sm:-bottom-12 sm:left-auto sm:right-[-2rem] sm:top-auto sm:h-72 sm:w-72 sm:translate-x-0 sm:translate-y-0 sm:opacity-[0.14] lg:-bottom-20 lg:h-120 lg:w-120"
           />
-          <h1 className="animate-news-hero-title relative z-10 max-w-[12ch] text-right font-serif text-4xl font-black leading-[0.92] tracking-normal text-[#f6f1ea] drop-shadow-[0_8px_28px_rgba(0,0,0,0.72)] sm:text-6xl lg:text-7xl">
+          <h1 className="news-hero-motto-title animate-news-hero-title relative z-10 max-w-[12ch] text-right font-serif font-black leading-[0.92] tracking-normal text-[#f6f1ea] drop-shadow-[0_8px_28px_rgba(0,0,0,0.72)]">
             Primus Inter Pares
           </h1>
         </div>
@@ -457,7 +513,7 @@ function ListingHeader({
 }
 
 export default function News() {
-  const { data: featuredNewsArticle } = trpc.news.getFeatured.useQuery();
+  const { data: featuredNewsArticle, isLoading: isFeaturedLoading } = trpc.news.getFeatured.useQuery();
   const { data: latestArticles, isLoading } = trpc.news.list.useQuery({
     limit: 9,
   });
@@ -469,7 +525,7 @@ export default function News() {
   return (
     <div className="min-h-screen bg-[#050506] text-[#f6f1ea]">
       <NewsMasthead />
-      <NewsHero />
+      <NewsHero article={featuredArticle} isLoading={isFeaturedLoading || isLoading} />
       <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
         <FeaturedSection article={featuredArticle} />
         <section className="py-9">

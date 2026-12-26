@@ -977,10 +977,24 @@ function normalizeAuthorXUrl(value: string) {
 }
 
 function NewsPanel() {
-  const { data: newsArticles, refetch } = trpc.news.list.useQuery({
+  const newsUtils = trpc.useUtils();
+  const { data: newsArticles } = trpc.news.list.useQuery({
     includeUnpublished: true,
     limit: 100,
   });
+  const {
+    data: featureOptions,
+    isLoading: featureOptionsLoading,
+    isError: featureOptionsError,
+  } = trpc.news.featureOptions.useQuery();
+  const [featuredChoice, setFeaturedChoice] = useState<string | null>(null);
+  const currentFeaturedChoice = featureOptions?.find(article => article.isFeatured)?.id.toString() ?? "";
+  const selectedFeaturedChoice = featuredChoice ?? currentFeaturedChoice;
+  const refreshNews = () => Promise.all([
+    newsUtils.news.list.invalidate(),
+    newsUtils.news.getFeatured.invalidate(),
+    newsUtils.news.featureOptions.invalidate(),
+  ]);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [title, setTitle] = useState("");
   const [subtitle, setSubtitle] = useState("");
@@ -1019,16 +1033,18 @@ function NewsPanel() {
   const setFeatured = trpc.news.setFeatured.useMutation();
 
   const featureNews = trpc.news.setFeatured.useMutation({
-    onSuccess: () => {
-      refetch();
-      toast.success("Featured news article updated");
+    onSuccess: async (_result, input) => {
+      await refreshNews();
+      setFeaturedChoice(null);
+      toast.success(input.id === null ? "Featured article now follows the latest news" : "Featured news article updated");
     },
     onError: (err: any) => toast.error(err.message),
   });
 
   const deleteNews = trpc.news.delete.useMutation({
-    onSuccess: () => {
-      refetch();
+    onSuccess: async () => {
+      await refreshNews();
+      setFeaturedChoice(null);
       toast.success("News article deleted");
     },
     onError: (err: any) => toast.error(err.message),
@@ -1132,11 +1148,15 @@ function NewsPanel() {
             isFeatured: makeFeatured && status === "published",
           });
 
-      if (makeFeatured && status === "published") {
+      if (editingId && makeFeatured && status === "published") {
         await setFeatured.mutateAsync({ id: result.articleId });
+      } else if (editingId && !makeFeatured && status === "published" &&
+          currentFeaturedChoice === String(editingId)) {
+        await setFeatured.mutateAsync({ id: null });
       }
 
-      await refetch();
+      await refreshNews();
+      setFeaturedChoice(null);
       resetForm();
 
       if (status === "published") {
@@ -1206,7 +1226,7 @@ function NewsPanel() {
     >
       <div className="min-w-0">
         <div className="mb-1 flex items-center gap-2">
-          {article.isFeatured && (
+          {article.isFeatured && article.isPublished && article.status === "published" && (
             <Star className="h-3.5 w-3.5 shrink-0 text-primary" />
           )}
           {(article.status === "draft" || !article.isPublished) && (
@@ -1228,9 +1248,11 @@ function NewsPanel() {
           variant="ghost"
           size="sm"
           onClick={() => featureNews.mutate({ id: article.id })}
-          disabled={featureNews.isPending || !article.isPublished}
+          disabled={featureNews.isPending || isSaving || !article.isPublished || article.status !== "published"}
           className={`h-8 w-8 rounded-lg p-0 ${article.isFeatured ? "text-primary" : "text-muted-foreground hover:text-foreground"}`}
-          title="Feature on RTSG News"
+          title="Feature on RTSG News hero"
+          aria-label={`Feature ${article.title} on RTSG News`}
+          aria-pressed={Boolean(article.isFeatured && article.isPublished && article.status === "published")}
         >
           <Star className="w-4 h-4" />
         </Button>
@@ -1265,6 +1287,48 @@ function NewsPanel() {
         Create and manage news-only articles. These do not appear in the
         community article feed.
       </p>
+
+      <section className="glass rounded-2xl p-4 sm:p-6 mb-6" aria-labelledby="news-featured-heading">
+        <div className="mb-3 flex items-center gap-2">
+          <Star className="h-4 w-4 text-primary" aria-hidden="true" />
+          <h3 className="text-base font-semibold text-foreground" id="news-featured-heading">Featured article</h3>
+        </div>
+        <p className="mb-4 text-sm text-muted-foreground">
+          Choose the article shown in the News hero, or automatically feature the most recently published article.
+        </p>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <label className="sr-only" htmlFor="news-featured-select">Article featured on the News hero</label>
+          <select
+            id="news-featured-select"
+            className="min-w-0 flex-1 w-full rounded-xl border border-white/10 bg-background px-3 py-2.5 text-sm text-foreground focus:outline-none focus:border-primary/50"
+            value={selectedFeaturedChoice}
+            disabled={featureOptionsLoading || featureOptionsError || featureNews.isPending || isSaving}
+            onChange={event => setFeaturedChoice(event.target.value)}
+          >
+            <option value="">Automatic — latest published article</option>
+            {featureOptions?.map(article => (
+              <option key={article.id} value={String(article.id)}>
+                {article.title}
+              </option>
+            ))}
+          </select>
+          <Button
+            type="button"
+            disabled={
+              featureOptionsLoading || featureOptionsError || featureNews.isPending || isSaving ||
+              selectedFeaturedChoice === currentFeaturedChoice ||
+              (!!selectedFeaturedChoice && !featureOptions?.some(article => String(article.id) === selectedFeaturedChoice))
+            }
+            onClick={() => featureNews.mutate({ id: selectedFeaturedChoice ? Number(selectedFeaturedChoice) : null })}
+            className="rounded-xl gap-2 shrink-0"
+          >
+            <Check className="h-4 w-4" aria-hidden="true" />
+            {featureNews.isPending ? "Saving…" : "Save selection"}
+          </Button>
+        </div>
+        {featureOptionsLoading && <p className="mt-2 text-xs text-muted-foreground" role="status">Loading published articles…</p>}
+        {featureOptionsError && <p className="mt-2 text-xs text-destructive" role="status">Unable to load published articles. Please refresh the page.</p>}
+      </section>
 
       <div className="grid gap-6 2xl:grid-cols-[minmax(0,1.35fr)_minmax(22rem,0.65fr)]">
         <div className="glass rounded-2xl p-4 sm:p-6">
@@ -1492,7 +1556,7 @@ function NewsPanel() {
                   onChange={event => setMakeFeatured(event.target.checked)}
                   className="h-4 w-4 accent-primary"
                 />
-                Feature on News
+                Feature on News hero when published
               </label>
             </div>
 
