@@ -11,6 +11,8 @@ export type LatestSubstackPost = {
   source: "rss";
 };
 
+export type RecentSubstackPost = LatestSubstackPost & { bodyImages: string[] };
+
 const SUBSTACK_CACHE_TTL_MS = 30 * 60 * 1000;
 const SUBSTACK_ERROR_CACHE_TTL_MS = 5 * 60 * 1000;
 const SUBSTACK_FETCH_TIMEOUT_MS = 5_000;
@@ -19,7 +21,7 @@ const DEFAULT_SUBSTACK_FEED_URL = `https://${SUBSTACK_HOST}/feed`;
 
 let substackCache: {
   expiresAt: number;
-  data: LatestSubstackPost | null;
+  data: RecentSubstackPost[];
 } | null = null;
 
 function normalizeFeedUrl(value: string) {
@@ -184,14 +186,7 @@ async function fetchSubstackFeedXml() {
   throw new Error(`Substack feed unavailable at www.media.rtsg.org/feed: ${getFetchFailureMessage(lastError)}`);
 }
 
-function parseLatestPost(xml: string): LatestSubstackPost | null {
-  const itemMatch = xml.match(/<item(?:\s[^>]*)?>[\s\S]*?<\/item>/i);
-  const itemXml = itemMatch?.[0];
-
-  if (!itemXml) {
-    return null;
-  }
-
+function parsePost(itemXml: string): RecentSubstackPost | null {
   const title = getTagContent(itemXml, "title");
   const url = getTagContent(itemXml, "link") ?? getTagContent(itemXml, "guid");
   const publishedAt = getTagContent(itemXml, "pubDate") ?? getTagContent(itemXml, "dc:date");
@@ -202,11 +197,18 @@ function parseLatestPost(xml: string): LatestSubstackPost | null {
     return null;
   }
 
+  const imageUrl = normalizeSubstackUrl(extractImage(itemXml, content, description));
+  const bodyImages = Array.from((content ?? "").matchAll(/<img\b[^>]*\ssrc=["']([^"']+)["']/gi))
+    .map(match => normalizeSubstackUrl(decodeText(match[1])))
+    .filter((value): value is string => Boolean(value && /^https:\/\//i.test(value) && value !== imageUrl))
+    .filter(value => !/tracking|pixel|spacer|1x1/i.test(value));
+
   return {
     title,
     url: normalizeSubstackUrl(url) ?? url,
     excerpt: createExcerpt(description ?? content),
-    imageUrl: normalizeSubstackUrl(extractImage(itemXml, content, description)),
+    imageUrl,
+    bodyImages: Array.from(new Set(bodyImages)).slice(0, 4),
     publishedAt,
     publishedTimeText: formatPublishedTime(publishedAt),
     author: getTagContent(itemXml, "dc:creator") ?? getTagContent(itemXml, "author"),
@@ -214,24 +216,37 @@ function parseLatestPost(xml: string): LatestSubstackPost | null {
   };
 }
 
-export async function getLatestSubstackPost() {
+/** Cache the latest publication artwork together so the home and story views share one fetch. */
+export function parseRecentSubstackPosts(xml: string): RecentSubstackPost[] {
+  return Array.from(xml.matchAll(/<item(?:\s[^>]*)?>[\s\S]*?<\/item>/gi))
+    .slice(0, 8)
+    .map(match => parsePost(match[0]))
+    .filter((post): post is RecentSubstackPost => post !== null);
+}
+
+export async function getRecentSubstackPosts() {
   if (substackCache && substackCache.expiresAt > Date.now()) {
     return substackCache.data;
   }
 
-  let latestPost: LatestSubstackPost | null = null;
-
+  let posts: RecentSubstackPost[] = [];
   try {
-    const xml = await fetchSubstackFeedXml();
-    latestPost = parseLatestPost(xml);
+    posts = parseRecentSubstackPosts(await fetchSubstackFeedXml());
   } catch (error) {
-    console.warn("[Substack] Latest post unavailable:", error instanceof Error ? error.message : error);
+    console.warn("[Substack] Recent posts unavailable:", error instanceof Error ? error.message : error);
   }
 
   substackCache = {
-    expiresAt: Date.now() + (latestPost ? SUBSTACK_CACHE_TTL_MS : SUBSTACK_ERROR_CACHE_TTL_MS),
-    data: latestPost,
+    expiresAt: Date.now() + (posts.length ? SUBSTACK_CACHE_TTL_MS : SUBSTACK_ERROR_CACHE_TTL_MS),
+    data: posts,
   };
 
-  return latestPost;
+  return posts;
+}
+
+export async function getLatestSubstackPost(): Promise<LatestSubstackPost | null> {
+  const post = (await getRecentSubstackPosts())[0];
+  if (!post) return null;
+  const { bodyImages: _bodyImages, ...latest } = post;
+  return latest;
 }

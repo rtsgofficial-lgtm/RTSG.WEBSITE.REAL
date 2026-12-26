@@ -1,3 +1,6 @@
+import { ABOUT_EDITORIAL_SLUG, ABOUT_INTRO_TITLE, ABOUT_INTRO_CONTENT } from "@shared/aboutIntro";
+import ArchiveAdmin from "@/components/ArchiveAdmin";
+import { ARCHIVE_UNDER_CONSTRUCTION } from "@shared/archiveAvailability";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import {
@@ -604,6 +607,12 @@ function UsersPanel() {
 
 function PagesPanel() {
   const { data: pages, refetch } = trpc.pages.list.useQuery();
+  const utils = trpc.useUtils();
+  const editorialPage = pages?.find(page => page.slug === ABOUT_EDITORIAL_SLUG);
+  const visiblePages = [
+    { slug: ABOUT_EDITORIAL_SLUG, title: editorialPage?.title ?? ABOUT_INTRO_TITLE, content: editorialPage?.content ?? ABOUT_INTRO_CONTENT },
+    ...(pages ?? []).filter(page => page.slug !== "about" && page.slug !== ABOUT_EDITORIAL_SLUG),
+  ];
   const [editingSlug, setEditingSlug] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editContent, setEditContent] = useState("");
@@ -611,6 +620,7 @@ function PagesPanel() {
   const updatePage = trpc.pages.update.useMutation({
     onSuccess: () => {
       refetch();
+      utils.pages.getBySlug.invalidate();
       setEditingSlug(null);
       toast.success("Page updated");
     },
@@ -634,7 +644,7 @@ function PagesPanel() {
         <div className="glass rounded-2xl p-6 animate-slide-up">
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-lg font-semibold text-foreground">
-              Editing: {editingSlug}
+              Editing: {editingSlug === ABOUT_EDITORIAL_SLUG ? "about" : editingSlug}
             </h3>
             <Button
               variant="ghost"
@@ -687,14 +697,14 @@ function PagesPanel() {
         </div>
       ) : (
         <div className="space-y-3">
-          {pages?.map(page => (
+          {visiblePages.map(page => (
             <div
               key={page.slug}
               className="glass glass-hover rounded-2xl p-5 flex items-center justify-between"
             >
               <div>
                 <h3 className="font-semibold text-foreground">{page.title}</h3>
-                <p className="text-sm text-muted-foreground">/{page.slug}</p>
+                <p className="text-sm text-muted-foreground">/{page.slug === ABOUT_EDITORIAL_SLUG ? "about" : page.slug}</p>
               </div>
               <Button
                 onClick={() =>
@@ -2458,6 +2468,9 @@ function SettingsPanel({ token }: { token: string }) {
       </h2>
 
       <div className="space-y-6">
+        {ARCHIVE_UNDER_CONSTRUCTION ? (
+          <p className="rounded-xl border border-white/10 p-4 text-sm text-muted-foreground">Research archive is under construction.</p>
+        ) : <ArchiveAdmin />}
         {/* Construction Mode Toggle */}
         <div className="flex items-center justify-between p-4 rounded-xl bg-white/5 border border-white/10">
           <div>

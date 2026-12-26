@@ -1,5 +1,8 @@
 import {
   boolean,
+  index,
+  mediumtext,
+  type AnyMySqlColumn,
   int,
   json,
   mysqlEnum,
@@ -262,4 +265,117 @@ export const contactMessages = mysqlTable("contact_messages", {
   message: text("message").notNull(),
   isRead: boolean("isRead").default(false).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+// Sources Archive: private research content and independent access methods.
+export const archiveDirectories = mysqlTable(
+  "archive_directories",
+  {
+    id: varchar("id", { length: 80 }).primaryKey(),
+    parentId: varchar("parentId", { length: 80 }).references(
+      (): AnyMySqlColumn => archiveDirectories.id
+    ),
+    name: varchar("name", { length: 160 }).notNull(),
+    position: int("position").default(0).notNull(),
+    archived: boolean("archived").default(false).notNull(),
+  },
+  t => [index("archive_parent").on(t.parentId, t.position)]
+);
+export const archiveEntries = mysqlTable(
+  "archive_entries",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    directoryId: varchar("directoryId", { length: 80 })
+      .notNull()
+      .references(() => archiveDirectories.id),
+    authorId: int("authorId")
+      .notNull()
+      .references(() => users.id),
+    title: varchar("title", { length: 300 }).default("").notNull(),
+    body: mediumtext("body").notNull(),
+    sourceAuthor: varchar("sourceAuthor", { length: 300 })
+      .default("")
+      .notNull(),
+    publicationDate: varchar("publicationDate", { length: 40 })
+      .default("")
+      .notNull(),
+    sourceUrl: text("sourceUrl"),
+    description: text("description"),
+    language: varchar("language", { length: 80 }).default("").notNull(),
+    tags: json("tags").$type<string[]>().notNull(),
+    searchText: mediumtext("searchText").notNull(),
+    pinned: boolean("pinned").default(false).notNull(),
+    archived: boolean("archived").default(false).notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  t => [
+    index("archive_feed").on(t.directoryId, t.archived, t.pinned, t.createdAt),
+  ]
+);
+export const archiveAttachments = mysqlTable(
+  "archive_attachments",
+  {
+    id: varchar("id", { length: 36 }).primaryKey(),
+    entryId: int("entryId").references(() => archiveEntries.id),
+    uploadedBy: int("uploadedBy")
+      .notNull()
+      .references(() => users.id),
+    objectKey: varchar("objectKey", { length: 255 }).notNull().unique(),
+    filename: varchar("filename", { length: 200 }).notNull(),
+    mime: varchar("mime", { length: 120 }).notNull(),
+    bytes: int("bytes").notNull(),
+    indexStatus: varchar("indexStatus", { length: 40 })
+      .default("queued")
+      .notNull(),
+    extractedText: mediumtext("extractedText"),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  t => [
+    index("archive_entry_files").on(t.entryId),
+    index("archive_index_queue").on(t.indexStatus),
+  ]
+);
+export const archiveGrants = mysqlTable("archive_grants", {
+  userId: int("userId")
+    .primaryKey()
+    .references(() => users.id),
+  revoked: boolean("revoked").default(false).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+export const archiveBilling = mysqlTable("archive_billing", {
+  userId: int("userId")
+    .primaryKey()
+    .references(() => users.id),
+  customerId: varchar("customerId", { length: 100 }).unique(),
+  checkoutId: varchar("checkoutId", { length: 100 }),
+});
+export const archiveSubscriptions = mysqlTable(
+  "archive_subscriptions",
+  {
+    id: varchar("id", { length: 100 }).primaryKey(),
+    userId: int("userId")
+      .notNull()
+      .references(() => users.id),
+    status: varchar("status", { length: 40 }).notNull(),
+    paidUntil: timestamp("paidUntil"),
+    eventCreated: int("eventCreated").default(0).notNull(),
+  },
+  t => [index("archive_user_subscription").on(t.userId, t.paidUntil)]
+);
+export const archiveAudit = mysqlTable(
+  "archive_audit",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    actor: varchar("actor", { length: 100 }).notNull(),
+    action: varchar("action", { length: 100 }).notNull(),
+    target: varchar("target", { length: 100 }).notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  t => [index("archive_audit_time").on(t.createdAt)]
+);
+export const archiveRateLimits = mysqlTable("archive_rate_limits", {
+  key: varchar("key", { length: 100 }).primaryKey(),
+  attempts: int("attempts").default(0).notNull(),
+  windowStart: timestamp("windowStart").notNull(),
 });

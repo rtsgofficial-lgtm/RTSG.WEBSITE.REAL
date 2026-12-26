@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import { createHash } from "crypto";
 import Stripe from "stripe";
+import { handleArchiveStripeEvent } from "../archive/billing";
 import { ENV } from "./env";
 import { createPrintfulDraftOrderFromStripeSession, getPrintfulProductRetailPrices } from "./printful";
 import { sendOrderConfirmationEmail } from "./resendEmail";
@@ -409,6 +410,16 @@ export async function handleStripeWebhook(req: Request, res: Response) {
   } catch (error) {
     const message = error instanceof Error ? error.message : "Invalid Stripe webhook signature.";
     res.status(400).send(`Webhook Error: ${message}`);
+    return;
+  }
+
+  try {
+    if (await handleArchiveStripeEvent(stripe, event)) {
+      res.json({ received: true });
+      return;
+    }
+  } catch {
+    res.status(500).json({ received: false, error: "archive_webhook_failed" });
     return;
   }
 

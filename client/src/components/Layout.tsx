@@ -1,3 +1,4 @@
+import MobileScrollEdges from "./MobileScrollEdges";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { getLoginUrl } from "@/const";
 import { Link, useLocation } from "wouter";
@@ -133,6 +134,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const isAdminPage = location.startsWith("/admin");
   const isNewsPage = location.startsWith("/news") || (typeof window !== "undefined" && window.location.hostname === "news.rtsg.org");
   const showNav = !isAdminPage && !isNewsPage;
+  const isEditorialPage = showNav && (location === "/" || location === "/about");
 
   const isActive = (href: string) =>
     !href.startsWith("http") &&
@@ -155,11 +157,14 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       <Link href={item.href}>{children}</Link>
     );
 
+  if (location === "/archive" || location.startsWith("/archive/")) return <>{children}</>;
+
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className={`min-h-screen flex flex-col ${isEditorialPage ? "editorial-layout" : ""}`}>
+      {isEditorialPage && <MobileScrollEdges page={location} />}
       {showNav && (
-        <header className="fixed top-0 left-0 right-0 z-50">
-          <nav className="glass mx-3 mt-3 rounded-2xl px-4 py-3 flex items-center justify-between sm:mx-4 sm:mt-4 sm:px-6">
+        <header className="fixed top-0 left-0 right-0 z-50 site-header">
+          <nav className="glass site-nav mx-3 mt-3 rounded-2xl px-4 py-3 flex items-center justify-between sm:mx-4 sm:mt-4 sm:px-6">
             {/* Logo */}
             <Link href="/" className="flex min-w-0 items-center gap-2 group">
               <img
@@ -167,17 +172,17 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                 alt="RTSG"
                 className="w-8 h-8 rounded-lg shrink-0"
               />
-              <span className="font-semibold text-foreground tracking-tight hidden sm:block">
+              <span className="font-semibold text-foreground tracking-tight">
                 RTSG
               </span>
             </Link>
 
             {/* Desktop Navigation Links */}
-            <div className="hidden md:flex items-center gap-1">
+            <div className="hidden xl:flex items-center gap-1">
               {navItems.map(item => (
                 <NavLink key={item.href} item={item}>
                   <span
-                    className={`glitch-hover px-4 py-2 rounded-xl text-sm font-medium transition-all duration-200 ${
+                    className={`px-3 py-2 rounded-xl text-sm font-medium transition-all duration-200 ${
                       isActive(item.href)
                         ? "text-primary bg-primary/10"
                         : "text-muted-foreground hover:text-foreground hover:bg-white/5"
@@ -190,7 +195,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             </div>
 
             {/* Desktop Auth Section */}
-            <div className="hidden md:flex items-center gap-2">
+            <div className="hidden xl:flex items-center gap-2">
               {isAuthenticated && user ? (
                 <>
                   <DropdownMenu>
@@ -321,13 +326,13 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             </div>
 
             {/* Mobile Sidebar Trigger */}
-            <div className="md:hidden">
+            <div className="xl:hidden">
               <Sheet>
                 <SheetTrigger asChild>
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="rounded-xl border border-white/10 bg-white/5 hover:bg-white/10"
+                    className="h-11 w-11 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10"
                     aria-label="Open navigation menu"
                   >
                     <Menu className="w-5 h-5" />
@@ -335,7 +340,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                 </SheetTrigger>
                 <SheetContent
                   side="right"
-                  className="glass w-[86vw] max-w-[360px] border-white/10 bg-black/90 px-0 py-0 backdrop-blur-2xl"
+                  className="glass editorial-menu w-[86vw] max-w-[360px] border-white/10 bg-black/90 px-0 py-0 backdrop-blur-2xl"
                 >
                   <SheetHeader className="border-b border-white/10 px-5 py-5 text-left">
                     <div className="flex items-center gap-3 pr-10">
@@ -491,12 +496,12 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         </header>
       )}
 
-      <main className={`flex-1 ${showNav ? "pt-24 sm:pt-28" : ""}`}>
+      <main className={`flex-1 ${showNav ? "pt-24 sm:pt-28" : ""} ${isEditorialPage ? "editorial-main" : ""}`}>
         {children}
       </main>
 
       {showNav && (
-        <footer className="border-t border-white/5 py-8 mt-16">
+        <footer className={`border-t border-white/5 py-8 ${isEditorialPage ? "editorial-footer mt-0" : "mt-16"}`}>
           <div className="container text-center text-sm text-muted-foreground">
             <p>&copy; {new Date().getFullYear()} RTSG. All rights reserved.</p>
           </div>

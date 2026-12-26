@@ -237,6 +237,10 @@ async function getPageMeta(
       "index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1",
   };
 
+  if (pathname === "/archive" || pathname.startsWith("/archive/")) {
+    return { ...baseMeta, title: "Restricted Research Archive | RTSG", description: "RTSG restricted research repository.", robots: "noindex, nofollow, noarchive" };
+  }
+
   if (pathname === "/articles") {
     return {
       ...baseMeta,
@@ -347,6 +351,7 @@ export function registerSeoRoutes(app: Express) {
           "Allow: /",
           "Disallow: /api/",
           "Disallow: /admin",
+          "Disallow: /archive",
           "Disallow: /login",
           "Disallow: /profile",
           "Disallow: /articles/new",

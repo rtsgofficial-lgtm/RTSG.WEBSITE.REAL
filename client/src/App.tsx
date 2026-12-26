@@ -1,15 +1,17 @@
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/NotFound";
-import { Route, Switch } from "wouter";
+import { Route, Switch, useLocation } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { useAuth } from "./_core/hooks/useAuth";
 import { trpc } from "./lib/trpc";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useLayoutEffect, useState } from "react";
 import { X, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import Layout from "./components/Layout";
+import ArchiveLocked from "./pages/ArchiveLocked";
+import { ARCHIVE_UNDER_CONSTRUCTION } from "@shared/archiveAvailability";
 
 const Home = lazy(() => import("./pages/Home"));
 const Articles = lazy(() => import("./pages/Articles"));
@@ -42,6 +44,7 @@ const NewsSearchPage = lazy(() =>
 const NewsArticleDetail = lazy(() => import("./pages/NewsArticleDetail"));
 const NewsArticlePreview = lazy(() => import("./pages/NewsArticlePreview"));
 const Minecraft = lazy(() => import("./pages/Minecraft"));
+const Archive = lazy(() => import("./pages/Archive"));
 const Rules = lazy(() => import("./pages/Rules"));
 const Globe = lazy(() => import("./pages/Globe"));
 
@@ -186,6 +189,7 @@ function isNewsSubdomain() {
 }
 
 function AppRouter() {
+  const [location] = useLocation();
   const { user, loading: authLoading } = useAuth();
   const isAdmin = user?.role === "admin";
 
@@ -203,6 +207,8 @@ function AppRouter() {
       </div>
     );
   }
+
+  if (location === "/archive" || location.startsWith("/archive/")) return <Archive />;
 
   if (isNewsSubdomain()) {
     return <NewsSubdomainRouter />;
@@ -223,6 +229,7 @@ function AppRouter() {
 }
 
 function SiteWidePopup() {
+  const [location] = useLocation();
   const { data: popup } = trpc.settings.getHomepagePopup.useQuery(undefined, {
     staleTime: 60 * 1000,
   });
@@ -233,7 +240,7 @@ function SiteWidePopup() {
 
   const shouldShowPopup = Boolean(popup?.enabled && message) && !dismissed;
 
-  if (!shouldShowPopup) return null;
+  if (!shouldShowPopup || location.startsWith("/archive")) return null;
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-md px-4">
@@ -272,6 +279,16 @@ function SiteWidePopup() {
 }
 
 function App() {
+  const [location] = useLocation();
+  useLayoutEffect(() => {
+    if ((location === "/" || location === "/about" || location.startsWith("/archive")) && !window.location.hash) {
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
+  }, [location]);
+  if (ARCHIVE_UNDER_CONSTRUCTION && (location === "/archive" || location.startsWith("/archive/"))) {
+    return <ArchiveLocked />;
+  }
+
   return (
     <ErrorBoundary>
       <ThemeProvider defaultTheme="dark">

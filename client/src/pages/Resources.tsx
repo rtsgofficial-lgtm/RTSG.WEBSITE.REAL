@@ -368,6 +368,9 @@ export default function Resources() {
             <p className="text-muted-foreground">Content not available.</p>
           </div>
         )}
+        <div className="mt-20 pt-6 border-t border-white/5 text-center">
+          <a href="/archive" className="font-mono text-[10px] tracking-widest text-muted-foreground/60 hover:text-green-200 transition-colors">[ ACCESS ARCHIVE_ ]</a>
+        </div>
       </div>
     </div>
   );

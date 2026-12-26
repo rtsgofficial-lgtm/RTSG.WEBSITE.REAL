@@ -1,3 +1,4 @@
+import { ABOUT_EDITORIAL_SLUG } from "../shared/aboutIntro";
 import { eq, desc, and, sql, or, like, asc, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import {
@@ -1628,6 +1629,11 @@ export async function getPageBySlug(slug: string) {
 export async function updatePage(slug: string, title: string, content: string) {
   const db = await getDb();
   if (!db) return;
+  if (slug === ABOUT_EDITORIAL_SLUG) {
+    // The first save creates the editorial revision; subsequent saves edit it.
+    await db.insert(sitePages).values({ slug, title, content }).onDuplicateKeyUpdate({ set: { title, content } });
+    return;
+  }
   await db
     .update(sitePages)
     .set({ title, content })

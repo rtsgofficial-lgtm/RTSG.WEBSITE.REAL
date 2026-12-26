@@ -13,7 +13,10 @@ export default function Login() {
   const [, navigate] = useLocation();
   const utils = trpc.useUtils();
 
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const loginParams = new URLSearchParams(window.location.search);
+  const returnPath = loginParams.get("next");
+  const destination = returnPath?.startsWith("/archive") && !returnPath.startsWith("//") ? returnPath : "/";
+  const [mode, setMode] = useState<"login" | "register">(loginParams.get("mode") === "register" ? "register" : "login");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -24,7 +27,7 @@ export default function Login() {
     onSuccess: async () => {
       await utils.auth.me.invalidate();
       toast.success("Signed in successfully.");
-      navigate("/");
+      navigate(destination);
     },
     onError: err => {
       turnstileRef.current?.reset();
@@ -36,7 +39,7 @@ export default function Login() {
     onSuccess: async () => {
       await utils.auth.me.invalidate();
       toast.success("Account created.");
-      navigate("/");
+      navigate(destination);
     },
     onError: err => {
       turnstileRef.current?.reset();

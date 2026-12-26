@@ -1,9 +1,11 @@
 import { Link } from "wouter";
-import { ArrowRight, Newspaper, Twitter, Zap, Youtube, ExternalLink, MessageCircle } from "lucide-react";
+import { ArrowRight, ArrowDown, Newspaper, Twitter, Youtube, ExternalLink, MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useState, useEffect, useRef, type PointerEvent } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, type MouseEvent, type PointerEvent } from "react";
 import { trpc } from "@/lib/trpc";
+import { scheduleHeroIntro } from "@/lib/heroIntro";
+import { observeHomeCardReveals } from "@/lib/homeCardReveal";
 
 
 export default function Home() {
@@ -13,7 +15,11 @@ export default function Home() {
   const SUBSTACK_URL = "https://www.media.rtsg.org";
   const DISCORD_INVITE_URL = "https://discord.gg/qhaW8GSCcA";
   const DISCORD_SHAPE_IMAGE = "https://rs.rtsg.org/24.png";
-  const [scrollBlur, setScrollBlur] = useState(0);
+  const heroVideoRef = useRef<HTMLVideoElement>(null);
+  const homeMediaRef = useRef<HTMLDivElement>(null);
+  const [heroRevealed, setHeroRevealed] = useState(() => typeof window !== "undefined" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const [showLowerVideo, setShowLowerVideo] = useState(() => !window.matchMedia("(max-width: 767px), (prefers-reduced-motion: reduce)").matches);
   const [discordSectionVisible, setDiscordSectionVisible] = useState(false);
   const [isScrollingUp, setIsScrollingUp] = useState(false);
   const discordSectionRef = useRef<HTMLElement>(null);
@@ -22,15 +28,46 @@ export default function Home() {
   useEffect(() => {
     const handleScroll = () => {
       const currentScrollY = window.scrollY;
-      const blur = Math.min(currentScrollY / 100, 5);
-      setIsScrollingUp(currentScrollY < lastScrollYRef.current - 2);
+      if (Math.abs(currentScrollY - lastScrollYRef.current) > 2) {
+        setIsScrollingUp(currentScrollY < lastScrollYRef.current);
+      }
       lastScrollYRef.current = currentScrollY;
-      setScrollBlur(blur);
+      heroVideoRef.current?.style.setProperty("--hero-scroll-blur", `${Math.max(0, Math.min(currentScrollY / 100, 5))}px`);
     };
 
     lastScrollYRef.current = window.scrollY;
-    window.addEventListener("scroll", handleScroll);
+    window.addEventListener("scroll", handleScroll, { passive: true });
     return () => window.removeEventListener("scroll", handleScroll);
+  }, []);
+
+  // Start the one-second opening once a real video frame is available, not
+  // when the page first mounts. Slow or unavailable media must never hide navigation.
+  useEffect(() => {
+    const video = heroVideoRef.current;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (!video || reducedMotion.matches) {
+      setHeroRevealed(true);
+      return;
+    }
+    const intro = scheduleHeroIntro(video, () => setHeroRevealed(true));
+    const onMotionChange = () => { if (reducedMotion.matches) intro.revealNow(); };
+    reducedMotion.addEventListener("change", onMotionChange);
+    return () => {
+      intro.dispose();
+      reducedMotion.removeEventListener("change", onMotionChange);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const media = homeMediaRef.current;
+    if (media) return observeHomeCardReveals(media);
+  }, []);
+
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 767px), (prefers-reduced-motion: reduce)");
+    const update = () => setShowLowerVideo(!media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
   }, []);
 
   useEffect(() => {
@@ -75,7 +112,23 @@ export default function Home() {
     return `https://youtu.be/${latestVideo?.videoId || FALLBACK_VIDEO_ID}`;
   }
 
+  const scrollToMedia = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    const media = homeMediaRef.current;
+    if (!media) return;
+    event.preventDefault();
+    if (window.location.hash !== "#home-media") {
+      window.history.pushState(null, "", "#home-media");
+    }
+    if (event.detail === 0) media.focus({ preventScroll: true });
+    media.scrollIntoView({
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+      block: "start",
+    });
+  };
+
   const handleDiscordTilt = (event: PointerEvent<HTMLAnchorElement>) => {
+    if (event.pointerType !== "mouse" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const card = event.currentTarget;
     const rect = card.getBoundingClientRect();
     const x = (event.clientX - rect.left) / rect.width - 0.5;
@@ -96,129 +149,94 @@ export default function Home() {
   };
 
   return (
-    <div className="min-h-[80vh] flex flex-col">
+    <div className="home-editorial min-h-[80vh] flex flex-col">
       {/* Hero Section */}
-      <section className="flex-1 flex items-center justify-center py-20 relative overflow-hidden">
-        {/* Background Video — ambient, behind everything */}
-        <video
-          autoPlay
-          loop
-          muted
-          playsInline
-          className="animate-video-fade-in"
-          style={{
-            position: "absolute",
-            inset: 0,
-            width: "100%",
-            height: "100%",
-            objectFit: "cover",
-            zIndex: 0,
-            pointerEvents: "none",
-            opacity: 0,
-            filter: `brightness(0.8) saturate(0.8) blur(${scrollBlur}px)`,
-            border: "none",
-            borderRadius: 0,
-            display: "block",
-            transition: "filter 0.1s ease-out",
-          }}
-        >
-          <source src="https://rs.rtsg.org/rtsg.orgwebbackground2_ac59f027.mp4.mp4" type="video/mp4" />
-        </video>
-
-        {/* Multi-stop gradient vignette — sits above video, below content */}
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            zIndex: 1,
-            pointerEvents: "none",
-            background:
-              "linear-gradient(to bottom, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0.25) 40%, rgba(0,0,0,0.25) 60%, rgba(0,0,0,0.75) 100%)",
-          }}
-        />
-
-        {/* Radial vignette on edges */}
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            zIndex: 1,
-            pointerEvents: "none",
-            background:
-              "radial-gradient(ellipse at center, transparent 40%, rgba(0,0,0,0.6) 100%)",
-          }}
-        />
+      <section
+        className="home-hero flex-1 flex items-center justify-center py-20 relative overflow-hidden"
+        data-hero-revealed={heroRevealed}
+        onFocusCapture={() => setHeroRevealed(true)}
+      >
+        {/* Show the raw video first; grade it as the hero typography appears. */}
+        <div className="home-hero-backdrop" aria-hidden="true">
+          <video
+            autoPlay
+            loop
+            muted
+            playsInline
+            preload="auto"
+            ref={heroVideoRef}
+            className="home-hero-video"
+            aria-hidden="true"
+          >
+            <source src="https://rs.rtsg.org/rtsg.orgwebbackground2_ac59f027.mp4.mp4" type="video/mp4" />
+          </video>
+        </div>
+        <div className="home-hero-shade" aria-hidden="true" />
 
         {/* Hero content — above all overlays */}
-        <div className="container text-center max-w-3xl mx-auto" style={{ position: "relative", zIndex: 2 }}>
+        <div className="container home-hero-content text-center max-w-3xl mx-auto" style={{ position: "relative", zIndex: 2 }}>
           {/* Decorative glow */}
-          <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-[600px] h-[400px] bg-primary/5 rounded-full blur-[120px] pointer-events-none" />
+          <div className="home-hero-glow absolute top-1/4 left-1/2 -translate-x-1/2 w-[600px] h-[400px] bg-primary/5 rounded-full blur-[120px] pointer-events-none" />
 
           <div className="relative">
-            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full glass-red text-xs font-medium text-primary mb-8">
-              <Zap className="w-3 h-3" />
+            <div data-hero-enter="name" className="home-hero-name inline-flex items-center gap-2 px-4 py-1.5 rounded-full glass-red text-xs font-medium mb-8">
               Research and Technical Studies Group
             </div>
 
-            <h1 className="text-5xl sm:text-6xl lg:text-7xl font-bold tracking-tight leading-[1.1] mb-6">
+            <h1 data-hero-enter="title" className="home-hero-title text-5xl sm:text-6xl lg:text-7xl font-bold tracking-tight leading-[1.1] mb-6">
               <span className="text-foreground">RTSG</span>
             </h1>
 
-           <p className="text-lg text-white/90 max-w-xl mx-auto mb-10 leading-relaxed animate-soft-pulse">
+           <p data-hero-enter="motto" className="home-hero-motto text-lg text-white/90 max-w-xl mx-auto mb-10 leading-relaxed">
               Primus Inter Pares
             </p>
 
-            <div className="flex flex-col items-center justify-center gap-4">
-              <div className="flex flex-wrap items-center justify-center gap-4">
-                <Link href="/articles">
-                  <Button className="rounded-xl px-6 py-5 text-sm font-medium bg-primary hover:bg-primary/90 text-primary-foreground gap-2 transition-transform duration-150 active:scale-[0.97]">
-                    Browse Articles
-                    <ArrowRight className="w-4 h-4" />
-                  </Button>
-                </Link>
-                <Link href="/about">
-                  <Button
+            <div className="home-hero-actions flex flex-col items-center justify-center gap-4">
+              <div data-hero-enter="actions" className="home-primary-actions flex flex-wrap items-center justify-center gap-4">
+                <Button asChild className="rounded-xl px-6 py-5 text-sm font-medium bg-primary hover:bg-primary/90 text-primary-foreground gap-2 transition-transform duration-150 active:scale-[0.97]">
+                  <Link href="/articles">Browse Articles <ArrowRight className="w-4 h-4" /></Link>
+                </Button>
+                <Button asChild
                     variant="outline"
                     className="rounded-xl px-6 py-5 text-sm font-medium border-white/10 hover:bg-white/5 text-foreground transition-transform duration-150 active:scale-[0.97]"
                   >
-                    Learn More
-                  </Button>
-                </Link>
+                  <Link href="/about">Learn More</Link>
+                </Button>
               </div>
 
-              <Link href="/donate">
-                <Button
+              <Button asChild
                   variant="outline"
                   className="rounded-xl px-6 py-5 text-sm font-medium border-primary/30 bg-primary/10 hover:bg-primary/20 text-foreground transition-transform duration-150 active:scale-[0.97]"
                 >
-                  Support Us
-                </Button>
-              </Link>
+                <Link href="/donate" data-hero-enter="support">Support Us</Link>
+              </Button>
             </div>
           </div>
         </div>
+        <a href="#home-media" onClick={scrollToMedia} data-hero-enter="cue" className="home-scroll-cue" aria-label="Explore RTSG media"><ArrowDown size={18} /></a>
       </section>
 
-      <div className="home-lower-ambient">
-        <video
+      <div id="home-media" ref={homeMediaRef} tabIndex={-1} className="home-lower-ambient">
+        {showLowerVideo && <video
           autoPlay
           loop
           muted
           playsInline
+          aria-hidden="true"
           className="home-lower-ambient-video animate-video-fade-in"
         >
           <source src={LOWER_BACKGROUND_VIDEO} type="video/quicktime" />
           <source src={LOWER_BACKGROUND_VIDEO} type="video/mp4" />
-        </video>
+        </video>}
         <div className="home-lower-ambient-wash" />
         <div className="home-lower-ambient-vignette" />
 
         {/* Features Grid */}
-        <section className="relative z-[2] py-20">
+        <section className="home-platforms relative z-[2] py-20">
           <div className="container max-w-5xl mx-auto">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              <a href={SUBSTACK_URL} target="_blank" rel="noopener noreferrer" aria-label="Open RTSG Substack">
-                <div className="glass glass-hover rounded-2xl p-6 animate-fade-in cursor-pointer hover:bg-white/10 transition-colors">
+              <a data-home-reveal="platform" href={SUBSTACK_URL} target="_blank" rel="noopener noreferrer" aria-label="Open RTSG Substack">
+                <div className="editorial-glass home-platform-card glass-hover rounded-2xl p-6 cursor-pointer hover:bg-white/10 transition-colors">
                   <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center mb-4">
                     <Newspaper className="w-5 h-5 text-primary" />
                   </div>
@@ -229,8 +247,8 @@ export default function Home() {
                 </div>
               </a>
 
-              <a href="https://youtube.com/@RTSG_Main" target="_blank" rel="noopener noreferrer" aria-label="Open RTSG YouTube channel">
-                <div className="glass glass-hover rounded-2xl p-6 animate-fade-in cursor-pointer hover:bg-white/10 transition-colors" style={{ animationDelay: "0.1s" }}>
+              <a data-home-reveal="platform" href="https://youtube.com/@RTSG_Main" target="_blank" rel="noopener noreferrer" aria-label="Open RTSG YouTube channel">
+                <div className="editorial-glass home-platform-card glass-hover rounded-2xl p-6 cursor-pointer hover:bg-white/10 transition-colors">
                   <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center mb-4">
                     <Youtube className="w-5 h-5 text-primary" />
                   </div>
@@ -241,8 +259,8 @@ export default function Home() {
                 </div>
               </a>
 
-              <a href="https://x.com/RTSG_Main" target="_blank" rel="noopener noreferrer" aria-label="Open RTSG on X">
-                <div className="glass glass-hover rounded-2xl p-6 animate-fade-in cursor-pointer hover:bg-white/10 transition-colors" style={{ animationDelay: "0.2s" }}>
+              <a data-home-reveal="platform" href="https://x.com/RTSG_Main" target="_blank" rel="noopener noreferrer" aria-label="Open RTSG on X">
+                <div className="editorial-glass home-platform-card glass-hover rounded-2xl p-6 cursor-pointer hover:bg-white/10 transition-colors">
                   <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center mb-4">
                     <Twitter className="w-5 h-5 text-primary" />
                   </div>
@@ -257,9 +275,9 @@ export default function Home() {
         </section>
 
         {/* Latest Media Section */}
-        <section className="relative z-[2] pb-12">
+        <section className="home-latest relative z-[2] pb-12">
           <div className="container max-w-6xl mx-auto grid gap-6 lg:grid-cols-2">
-            <div className="glass rounded-2xl p-8 animate-fade-in flex h-full flex-col">
+            <div data-home-reveal="media" className="editorial-glass home-media-card rounded-2xl p-8 flex h-full flex-col">
               <div className="flex items-center justify-between gap-5 mb-6">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-9 h-9 rounded-xl bg-primary/10 border border-primary/20 flex shrink-0 items-center justify-center">
@@ -346,7 +364,7 @@ export default function Home() {
               )}
             </div>
 
-            <div className="glass rounded-2xl p-8 animate-fade-in flex h-full flex-col">
+            <div data-home-reveal="media" className="editorial-glass home-media-card rounded-2xl p-8 flex h-full flex-col">
               {/* Section header */}
               <div className="flex items-center justify-between mb-6">
                 <div className="flex items-center gap-3">
@@ -388,6 +406,7 @@ export default function Home() {
                       src={`${getYouTubeEmbedUrl(latestVideo)}?rel=0&modestbranding=1&color=white`}
                       title={latestVideo.title || "RTSG Latest Video"}
                       allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                      loading="lazy"
                       allowFullScreen
                       className="absolute inset-0 w-full h-full"
                       style={{ border: "none" }}
@@ -457,6 +476,7 @@ export default function Home() {
                 target="_blank"
                 rel="noopener noreferrer"
                 className="home-discord-card"
+                data-home-reveal="discord"
                 onPointerMove={handleDiscordTilt}
                 onPointerLeave={resetDiscordTilt}
               >

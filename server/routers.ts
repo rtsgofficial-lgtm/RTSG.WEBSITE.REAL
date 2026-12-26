@@ -1,3 +1,4 @@
+import { createArchiveRouter } from "./archive/router";
 import { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
 import {
   EDITABLE_GLOBE_PROFILE_FIELDS,
@@ -22,7 +23,8 @@ import {
   sendPasswordResetEmail,
   sendResendHelloWorldEmail,
 } from "./_core/resendEmail";
-import { getLatestSubstackPost } from "./_core/substack";
+import { getLatestSubstackPost, getRecentSubstackPosts } from "./_core/substack";
+import { parseYouTubeFeed } from "./_core/youtubeFeed";
 import {
   createDonationCheckoutSession,
   createShopCheckoutSession,
@@ -595,12 +597,12 @@ type LatestYouTubeVideo = {
   thumbnail: string | null;
   publishedTimeText: string | null;
   embedUrl: string;
-  source: "api" | "manual";
+  source: "api" | "manual" | "rss";
 };
 
 let youtubeCache: {
   expiresAt: number;
-  data: LatestYouTubeVideo | null;
+  data: LatestYouTubeVideo[];
 } | null = null;
 
 const YOUTUBE_CACHE_TTL_MS = 30 * 60 * 1000;
@@ -689,12 +691,12 @@ async function getYouTubeUploadsPlaylistId(apiKey: string): Promise<string> {
   return uploadsPlaylistId;
 }
 
-async function fetchLatestYouTubeVideoFromApi(): Promise<LatestYouTubeVideo | null> {
+async function fetchRecentYouTubeVideosFromApi(): Promise<LatestYouTubeVideo[]> {
   const apiKey = process.env.YOUTUBE_API_KEY;
 
   if (!apiKey) {
     console.warn("[YouTube] Missing YOUTUBE_API_KEY");
-    return null;
+    return [];
   }
 
   const uploadsPlaylistId = await getYouTubeUploadsPlaylistId(apiKey);
@@ -702,7 +704,7 @@ async function fetchLatestYouTubeVideoFromApi(): Promise<LatestYouTubeVideo | nu
   const url = new URL("https://www.googleapis.com/youtube/v3/playlistItems");
   url.searchParams.set("part", "snippet");
   url.searchParams.set("playlistId", uploadsPlaylistId);
-  url.searchParams.set("maxResults", "1");
+  url.searchParams.set("maxResults", "6");
   url.searchParams.set("key", apiKey);
 
   const data = await fetchJson<{
@@ -724,27 +726,24 @@ async function fetchLatestYouTubeVideoFromApi(): Promise<LatestYouTubeVideo | nu
     }>;
   }>(url);
 
-  const snippet = data.items?.[0]?.snippet;
-  const videoId = snippet?.resourceId?.videoId;
-
-  if (!videoId) {
-    return null;
-  }
-
-  return {
-    videoId,
-    title: snippet?.title || null,
-    thumbnail:
-      snippet?.thumbnails?.maxres?.url ||
-      snippet?.thumbnails?.standard?.url ||
-      snippet?.thumbnails?.high?.url ||
-      snippet?.thumbnails?.medium?.url ||
-      snippet?.thumbnails?.default?.url ||
-      null,
-    publishedTimeText: formatPublishedTime(snippet?.publishedAt),
-    embedUrl: `https://www.youtube.com/embed/${videoId}`,
-    source: "api",
-  };
+  return (data.items ?? []).flatMap(({ snippet }): LatestYouTubeVideo[] => {
+    const videoId = snippet?.resourceId?.videoId;
+    if (!videoId || /^(private|deleted) video$/i.test(snippet?.title ?? "")) return [];
+    return [{
+      videoId,
+      title: snippet?.title || null,
+      thumbnail:
+        snippet?.thumbnails?.maxres?.url ||
+        snippet?.thumbnails?.standard?.url ||
+        snippet?.thumbnails?.high?.url ||
+        snippet?.thumbnails?.medium?.url ||
+        snippet?.thumbnails?.default?.url ||
+        null,
+      publishedTimeText: formatPublishedTime(snippet?.publishedAt),
+      embedUrl: `https://www.youtube.com/embed/${videoId}`,
+      source: "api",
+    }];
+  });
 }
 
 async function fetchYouTubeOEmbed(
@@ -798,6 +797,56 @@ async function getManualFeaturedVideo(): Promise<LatestYouTubeVideo | null> {
   };
 }
 
+async function fetchRecentYouTubeVideosFromFeed(): Promise<LatestYouTubeVideo[]> {
+  // The public RTSG channel, with the existing deployment override still honored.
+  const channelId = process.env.YOUTUBE_CHANNEL_ID || "UCqZp0fjiYvVaTTHpDvfE-Vw";
+  const url = new URL("https://www.youtube.com/feeds/videos.xml");
+  url.searchParams.set("channel_id", channelId);
+  const response = await fetch(url, {
+    headers: { Accept: "application/atom+xml, application/xml" },
+    signal: AbortSignal.timeout(YOUTUBE_FETCH_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error(`YouTube public feed returned ${response.status}`);
+  return parseYouTubeFeed(await response.text()).map(video => ({
+    videoId: video.videoId,
+    title: video.title,
+    thumbnail: video.thumbnail,
+    publishedTimeText: formatPublishedTime(video.publishedAt),
+    embedUrl: `https://www.youtube.com/embed/${video.videoId}`,
+    source: "rss",
+  }));
+}
+
+/** Shared cache so opening About does not duplicate the homepage's YouTube requests. */
+async function getRecentYouTubeVideos(): Promise<LatestYouTubeVideo[]> {
+  if (youtubeCache && youtubeCache.expiresAt > Date.now()) return youtubeCache.data;
+  let videos: LatestYouTubeVideo[] = [];
+  try {
+    videos = await fetchRecentYouTubeVideosFromApi();
+  } catch (error) {
+    console.warn("[YouTube] Recent videos unavailable:", error);
+  }
+  if (!videos.length) {
+    // Preserve the administrator's manually featured video as the first item.
+    const [featured, feed] = await Promise.all([
+      getManualFeaturedVideo().catch(error => {
+        console.warn("[YouTube] Manual video unavailable:", error);
+        return null;
+      }),
+      fetchRecentYouTubeVideosFromFeed().catch(error => {
+        console.warn("[YouTube] Public feed unavailable:", error);
+        return [];
+      }),
+    ]);
+    videos = [...(featured ? [featured] : []), ...feed.filter(video => video.videoId !== featured?.videoId)].slice(0, 6);
+  }
+  youtubeCache = {
+    expiresAt: Date.now() + (videos.length ? YOUTUBE_CACHE_TTL_MS : 60_000),
+    data: videos,
+  };
+  return videos;
+}
+
 // ─── Admin-session-protected procedure ──────────────────────────────────────
 
 const dashboardProcedure = publicProcedure.use(({ ctx, next }) => {
@@ -812,6 +861,7 @@ const dashboardProcedure = publicProcedure.use(({ ctx, next }) => {
 });
 
 export const appRouter = router({
+  archive: createArchiveRouter(dashboardProcedure),
   system: systemRouter,
 
   auth: router({
@@ -2363,37 +2413,19 @@ export const appRouter = router({
 
   youtube: router({
     getLatestVideo: publicProcedure.query(async () => {
-      if (youtubeCache && youtubeCache.expiresAt > Date.now()) {
-        return youtubeCache.data;
-      }
-
-      let latestVideo: LatestYouTubeVideo | null = null;
-
-      try {
-        latestVideo = await fetchLatestYouTubeVideoFromApi();
-      } catch (err) {
-        console.warn(
-          "[YouTube] Failed to fetch latest video from YouTube Data API:",
-          err
-        );
-      }
-
-      if (!latestVideo) {
-        latestVideo = await getManualFeaturedVideo();
-      }
-
-      youtubeCache = {
-        expiresAt: Date.now() + YOUTUBE_CACHE_TTL_MS,
-        data: latestVideo,
-      };
-
-      return latestVideo;
+      return (await getRecentYouTubeVideos())[0] ?? null;
+    }),
+    getRecentVideos: publicProcedure.query(async () => {
+      return getRecentYouTubeVideos();
     }),
   }),
 
   substack: router({
     getLatestPost: publicProcedure.query(async () => {
       return getLatestSubstackPost();
+    }),
+    getRecentPosts: publicProcedure.query(async () => {
+      return getRecentSubstackPosts();
     }),
   }),
 
