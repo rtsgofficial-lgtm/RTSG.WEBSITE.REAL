@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import Layout from "./components/Layout";
 import ArchiveLocked from "./pages/ArchiveLocked";
 import { ARCHIVE_UNDER_CONSTRUCTION } from "@shared/archiveAvailability";
+import { getNewsCategoryBySlug } from "@shared/newsCategories";
 
 const Home = lazy(() => import("./pages/Home"));
 const Articles = lazy(() => import("./pages/Articles"));
@@ -199,6 +200,21 @@ function AppRouter() {
   const isUnderConstruction = settingsData?.isUnderConstruction ?? true;
 
   const loading = authLoading || settingsLoading;
+
+  // Public news is always available, regardless of login or construction
+  // settings. Do not gate the server-provided news content on those API calls.
+  const newsPath = location.replace(/\/+$/, "") || "/";
+  const newsSubdomain = isNewsSubdomain();
+  if (newsSubdomain && (
+    newsPath === "/" || newsPath.startsWith("/articles/") ||
+    newsPath === "/preview" || newsPath === "/search" ||
+    getNewsCategoryBySlug(newsPath.slice(1))
+  )) {
+    return <NewsSubdomainRouter />;
+  }
+  if (!newsSubdomain && (newsPath === "/news" || newsPath.startsWith("/news/"))) {
+    return <PublicRouter />;
+  }
 
   if (loading) {
     return (

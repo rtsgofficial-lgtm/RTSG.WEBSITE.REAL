@@ -1,7 +1,9 @@
 import { trpc } from "@/lib/trpc";
-import { UNAUTHED_ERR_MSG } from '@shared/const';
+import { UNAUTHED_ERR_MSG } from "@shared/const";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { httpBatchLink, TRPCClientError } from "@trpc/client";
+import { getQueryKey } from "@trpc/react-query";
+import type { NewsCategory } from "@shared/newsCategories";
 import { createRoot } from "react-dom/client";
 import superjson from "superjson";
 import App from "./App";
@@ -10,6 +12,49 @@ import "./index.css";
 import "./pages/editorial.css";
 
 const queryClient = new QueryClient();
+
+// A public news response includes exactly the data needed to render it again
+// after React takes over. This also works when crawlers cannot fetch /api/.
+const bootstrap = document.getElementById("rtsg-news-bootstrap");
+if (bootstrap?.textContent) {
+  type NewsBootstrap =
+    | { kind: "article"; id: number; article: unknown }
+    | {
+        kind: "listing";
+        category?: NewsCategory;
+        articles: unknown[];
+        featured?: unknown;
+      };
+  try {
+    const data = superjson.parse<NewsBootstrap>(bootstrap.textContent);
+    const seed = (key: readonly unknown[], value: unknown) => {
+      queryClient.setQueryDefaults(key, { staleTime: 60_000 });
+      queryClient.setQueryData(key, value);
+    };
+    if (data.kind === "article") {
+      seed(
+        getQueryKey(trpc.news.getById, { id: data.id }, "query"),
+        data.article
+      );
+    } else if (data.kind === "listing") {
+      seed(
+        getQueryKey(
+          trpc.news.list,
+          data.category ? { limit: 30, category: data.category } : { limit: 9 },
+          "query"
+        ),
+        data.articles
+      );
+      if (!data.category)
+        seed(
+          getQueryKey(trpc.news.getFeatured, undefined, "query"),
+          data.featured ?? null
+        );
+    }
+  } catch (error) {
+    console.warn("Unable to read initial news content", error);
+  }
+}
 
 const redirectToLoginIfUnauthorized = (error: unknown) => {
   if (!(error instanceof TRPCClientError)) return;

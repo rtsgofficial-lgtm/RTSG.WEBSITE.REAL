@@ -69,6 +69,6 @@ export default function NewsArticleDetail() {
   }
 
   return (
-    <NewsArticleView article={article} onBack={() => navigate(newsHomeHref)} />
+    <NewsArticleView article={article} backHref={newsHomeHref} onBack={() => navigate(newsHomeHref)} />
   );
 }

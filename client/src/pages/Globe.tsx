@@ -1,30 +1,18 @@
 import { ArrowLeft, ChevronDown, ExternalLink, Globe2, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
+import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
+import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { Link } from "wouter";
 import { GLOBE_PROFILES, type GlobeProfile } from "@shared/globeProfiles";
 import { trpc } from "@/lib/trpc";
-
-type CountryFeature = {
-  type: "Feature";
-  properties: {
-    name: string;
-    shortName: string;
-    iso3: string;
-    continent: string;
-    subregion: string;
-    population: number;
-    gdp: number;
-    centroid: {
-      lat: number;
-      lon: number;
-    };
-  };
-  geometry: {
-    type: "Polygon" | "MultiPolygon";
-    coordinates: number[][][] | number[][][][];
-  };
-};
+import {
+  GLOBE_RADIUS, GLOBE_ROUTE_RADIUS, latLonToVector, forEachRing, forEachPolygon,
+  pointInPolygon, getProfileCentroid, buildArcCurve, buildPolygonSurfaceGeometry,
+  nearestRotation, createProfilePicker, fitGlobeCameraDistance, type CountryFeature,
+} from "@/lib/globeGeometry";
 
 type CityLight = {
   name: string;
@@ -40,16 +28,13 @@ type GlobeData = {
 };
 
 type ArcAnimation = {
-  line?: THREE.Line;
-  mesh?: THREE.Mesh;
-  pulseLines?: THREE.Line[];
-  curve: THREE.QuadraticBezierCurve3;
+  material: THREE.ShaderMaterial;
+  endpoint: THREE.MeshBasicMaterial;
   startedAt: number;
   duration: number;
-  pulse?: boolean;
+  pulse: boolean;
 };
 
-const GLOBE_RADIUS = 2;
 const COUNTRIES_URL = "/globe/countries-110m.json";
 const CITY_LIGHTS_URL = "/globe/city-lights-110m.json";
 const EARTH_TEXTURE_URL = "https://threejs.org/examples/textures/planets/earth_atmos_2048.jpg";
@@ -75,41 +60,6 @@ const TERMINAL_BOOT_LINES = [
   "warming render pipeline...",
   "done",
 ];
-
-function latLonToVector(lat: number, lon: number, radius = GLOBE_RADIUS) {
-  const latRad = THREE.MathUtils.degToRad(lat);
-  const lonRad = THREE.MathUtils.degToRad(lon);
-
-  return new THREE.Vector3(
-    radius * Math.cos(latRad) * Math.sin(lonRad),
-    radius * Math.sin(latRad),
-    radius * Math.cos(latRad) * Math.cos(lonRad)
-  );
-}
-
-function forEachRing(
-  geometry: CountryFeature["geometry"],
-  callback: (ring: number[][]) => void
-) {
-  if (geometry.type === "Polygon") {
-    (geometry.coordinates as number[][][]).forEach(callback);
-    return;
-  }
-
-  (geometry.coordinates as number[][][][]).forEach((polygon) => polygon.forEach(callback));
-}
-
-function forEachPolygon(
-  geometry: CountryFeature["geometry"],
-  callback: (polygon: number[][][]) => void
-) {
-  if (geometry.type === "Polygon") {
-    callback(geometry.coordinates as number[][][]);
-    return;
-  }
-
-  (geometry.coordinates as number[][][][]).forEach(callback);
-}
 
 function buildMultiCountryLineGeometry(countries: CountryFeature[], radius: number) {
   const positions: number[] = [];
@@ -180,41 +130,6 @@ function buildCountryHatchLineGeometry(country: CountryFeature, radius: number) 
   return geometry;
 }
 
-function buildAllCountryLines(countries: CountryFeature[], radius: number) {
-  const positions: number[] = [];
-
-  countries.forEach((country) => {
-    forEachRing(country.geometry, (ring) => {
-      for (let index = 0; index < ring.length - 1; index += 1) {
-        const [lonA, latA] = ring[index];
-        const [lonB, latB] = ring[index + 1];
-        const pointA = latLonToVector(latA, lonA, radius);
-        const pointB = latLonToVector(latB, lonB, radius);
-
-        positions.push(pointA.x, pointA.y, pointA.z, pointB.x, pointB.y, pointB.z);
-      }
-    });
-  });
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  return geometry;
-}
-
-function getProfileCentroid(countries: CountryFeature[]) {
-  if (countries.length === 0) return { lat: 18, lon: 20 };
-
-  const center = countries
-    .map((country) => latLonToVector(country.properties.centroid.lat, country.properties.centroid.lon, 1))
-    .reduce((sum, point) => sum.add(point), new THREE.Vector3())
-    .normalize();
-
-  return {
-    lat: THREE.MathUtils.radToDeg(Math.asin(center.y)),
-    lon: THREE.MathUtils.radToDeg(Math.atan2(center.x, center.z)),
-  };
-}
-
 function vectorToLatLon(vector: THREE.Vector3) {
   const normalized = vector.clone().normalize();
 
@@ -222,38 +137,6 @@ function vectorToLatLon(vector: THREE.Vector3) {
     lat: THREE.MathUtils.radToDeg(Math.asin(normalized.y)),
     lon: THREE.MathUtils.radToDeg(Math.atan2(normalized.x, normalized.z)),
   };
-}
-
-function pointInRing(lon: number, lat: number, ring: number[][]) {
-  let inside = false;
-
-  for (let index = 0, previous = ring.length - 1; index < ring.length; previous = index, index += 1) {
-    const [lonA, latA] = ring[index];
-    const [lonB, latB] = ring[previous];
-    const intersects = latA > lat !== latB > lat && lon < ((lonB - lonA) * (lat - latA)) / (latB - latA) + lonA;
-
-    if (intersects) inside = !inside;
-  }
-
-  return inside;
-}
-
-function pointInPolygon(lon: number, lat: number, polygon: number[][][]) {
-  const [outerRing, ...holes] = polygon;
-  if (!outerRing || !pointInRing(lon, lat, outerRing)) return false;
-  return !holes.some((hole) => pointInRing(lon, lat, hole));
-}
-
-function countryContainsLatLon(country: CountryFeature, lat: number, lon: number) {
-  let contains = false;
-
-  forEachPolygon(country.geometry, (polygon) => {
-    if (!contains && pointInPolygon(lon, lat, polygon)) {
-      contains = true;
-    }
-  });
-
-  return contains;
 }
 
 function resolveProfileCountries(
@@ -282,179 +165,6 @@ function resolveProfileCountries(
   });
 
   return Array.from(resolvedCountries);
-}
-
-function buildArcGeometry(start: { lat: number; lon: number }, end: { lat: number; lon: number }) {
-  const curve = buildArcCurve(start, end);
-  const geometry = new THREE.BufferGeometry().setFromPoints(curve.getPoints(96));
-  return geometry;
-}
-
-function buildArcCurve(start: { lat: number; lon: number }, end: { lat: number; lon: number }) {
-  const startVector = latLonToVector(start.lat, start.lon, GLOBE_RADIUS * 1.085);
-  const endVector = latLonToVector(end.lat, end.lon, GLOBE_RADIUS * 1.085);
-  const midVector = startVector
-    .clone()
-    .add(endVector)
-    .normalize()
-    .multiplyScalar(GLOBE_RADIUS * 1.26);
-
-  return new THREE.QuadraticBezierCurve3(startVector, midVector, endVector);
-}
-
-function buildPolygonSurfaceGeometry(
-  polygon: number[][][],
-  radius: number,
-  flagFocus?: GlobeProfile["flagFocus"]
-) {
-  const outerRing = polygon[0];
-  if (!outerRing || outerRing.length < 4) return null;
-
-  const lonValues = outerRing.map(([lon]) => lon);
-  const latValues = outerRing.map(([, lat]) => lat);
-  const minLon = Math.min(...lonValues);
-  const maxLon = Math.max(...lonValues);
-  const minLat = Math.min(...latValues);
-  const maxLat = Math.max(...latValues);
-  const lonSpan = Math.max(maxLon - minLon, 0.01);
-  const latSpan = Math.max(maxLat - minLat, 0.01);
-
-  if (lonSpan > 220) return null;
-
-  const lonSteps = THREE.MathUtils.clamp(Math.ceil(lonSpan * 4.2), 18, 180);
-  const latSteps = THREE.MathUtils.clamp(Math.ceil(latSpan * 4.2), 18, 180);
-  const positions: number[] = [];
-  const uvs: number[] = [];
-
-  const pushVertex = (lon: number, lat: number) => {
-    const point = latLonToVector(lat, lon, radius);
-    const baseU = (lon - minLon) / lonSpan;
-    const baseV = (lat - minLat) / latSpan;
-    const focusedU = flagFocus ? (baseU - 0.5) / flagFocus.scale + flagFocus.u : baseU;
-    const focusedV = flagFocus ? (baseV - 0.5) / flagFocus.scale + flagFocus.v : baseV;
-
-    positions.push(point.x, point.y, point.z);
-    uvs.push(focusedU, focusedV);
-  };
-
-  for (let yIndex = 0; yIndex < latSteps; yIndex += 1) {
-    const latA = minLat + (latSpan * yIndex) / latSteps;
-    const latB = minLat + (latSpan * (yIndex + 1)) / latSteps;
-
-    for (let xIndex = 0; xIndex < lonSteps; xIndex += 1) {
-      const lonA = minLon + (lonSpan * xIndex) / lonSteps;
-      const lonB = minLon + (lonSpan * (xIndex + 1)) / lonSteps;
-      const centerLon = (lonA + lonB) / 2;
-      const centerLat = (latA + latB) / 2;
-
-      if (!pointInPolygon(centerLon, centerLat, polygon)) continue;
-
-      pushVertex(lonA, latA);
-      pushVertex(lonB, latA);
-      pushVertex(lonB, latB);
-      pushVertex(lonA, latA);
-      pushVertex(lonB, latB);
-      pushVertex(lonA, latB);
-    }
-  }
-
-  if (positions.length === 0) {
-    return null;
-  }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
-  geometry.computeVertexNormals();
-
-  return geometry;
-}
-
-function buildCountrySurfaceGroup(
-  countries: CountryFeature[],
-  flagTexture: THREE.Texture | null,
-  radius: number,
-  flagFocus?: GlobeProfile["flagFocus"],
-  options?: {
-    glowColor?: number;
-    glowOpacity?: number;
-    flagOpacity?: number;
-  }
-) {
-  const group = new THREE.Group();
-  const glowMaterials: THREE.MeshBasicMaterial[] = [];
-  const glowColor = options?.glowColor ?? 0xff1235;
-  const glowOpacity = options?.glowOpacity ?? 0.2;
-  const flagOpacity = options?.flagOpacity ?? 0.36;
-
-  countries.forEach((country) => {
-    forEachPolygon(country.geometry, (polygon) => {
-      const geometry = buildPolygonSurfaceGeometry(polygon, radius, flagFocus);
-      if (!geometry) return;
-
-      const glowMaterial = new THREE.MeshBasicMaterial({
-        color: glowColor,
-        transparent: true,
-        opacity: glowOpacity,
-        side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      glowMaterials.push(glowMaterial);
-
-      const glowMesh = new THREE.Mesh(geometry.clone(), glowMaterial);
-      group.add(glowMesh);
-
-      if (flagTexture) {
-        const flagMaterial = new THREE.MeshBasicMaterial({
-          map: flagTexture,
-          transparent: true,
-          opacity: flagOpacity,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        });
-        const flagMesh = new THREE.Mesh(geometry, flagMaterial);
-        group.add(flagMesh);
-      } else {
-        geometry.dispose();
-      }
-    });
-  });
-
-  group.userData.glowMaterials = glowMaterials;
-  return group;
-}
-
-function buildCountryTintSurfaceGroup(
-  countries: CountryFeature[],
-  color: number,
-  targetOpacity: number,
-  radius: number
-) {
-  const group = new THREE.Group();
-  const materials: THREE.MeshBasicMaterial[] = [];
-
-  countries.forEach((country) => {
-    forEachPolygon(country.geometry, (polygon) => {
-      const geometry = buildPolygonSurfaceGeometry(polygon, radius);
-      if (!geometry) return;
-
-      const material = new THREE.MeshBasicMaterial({
-        color,
-        transparent: true,
-        opacity: 0,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      });
-      materials.push(material);
-      group.add(new THREE.Mesh(geometry, material));
-    });
-  });
-
-  group.userData.tintMaterials = materials;
-  group.userData.targetOpacity = targetOpacity;
-  return group;
 }
 
 function createSurfaceDecal(
@@ -487,8 +197,9 @@ export default function Globe() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const connectorLineRef = useRef<SVGLineElement>(null);
   const infoCardRef = useRef<HTMLDivElement>(null);
+  const connectorDirtyRef = useRef(true);
   const globeApiRef = useRef<{
-    focusProfile: (profile: GlobeProfile | null, selectedCountries: CountryFeature[]) => void;
+    focusProfile: (profileId: string | null) => void;
     dispose: () => void;
   } | null>(null);
 
@@ -548,21 +259,14 @@ export default function Globe() {
     };
   }, []);
 
-  const renderCountries = useMemo(() => countries, [countries]);
-  const renderCountryByIso3 = useMemo(
-    () => new Map(renderCountries.map((country) => [country.properties.iso3, country])),
-    [renderCountries]
-  );
-
   const selectedProfile = useMemo(
     () => globeProfiles.find((profile) => profile.id === selectedProfileId) ?? null,
     [globeProfiles, selectedProfileId]
   );
 
-  const selectedRenderCountries = useMemo(() => {
-    if (!selectedProfile) return [];
-    return resolveProfileCountries(selectedProfile, renderCountries, renderCountryByIso3);
-  }, [renderCountries, renderCountryByIso3, selectedProfile]);
+  useEffect(() => {
+    connectorDirtyRef.current = true;
+  }, [selectedProfile, infoCardPosition]);
 
   const filteredProfiles = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -581,7 +285,7 @@ export default function Globe() {
   useEffect(() => {
     const canvas = canvasRef.current;
     const stage = stageRef.current;
-    if (!canvas || !stage || countries.length === 0 || renderCountries.length === 0) return;
+    if (!canvas || !stage || countries.length === 0) return;
     const isMobileViewport = window.matchMedia("(max-width: 640px)").matches;
 
     const renderer = new THREE.WebGLRenderer({
@@ -600,7 +304,6 @@ export default function Globe() {
     scene.add(globeGroup);
 
     const textureLoader = new THREE.TextureLoader();
-    textureLoader.setCrossOrigin("anonymous");
     textureLoader.setCrossOrigin("anonymous");
 
     const earthTexture = textureLoader.load(EARTH_TEXTURE_URL);
@@ -635,13 +338,14 @@ export default function Globe() {
         transparent: true,
         opacity: 0.065,
         side: THREE.BackSide,
+        depthWrite: false,
         blending: THREE.AdditiveBlending,
       })
     );
     globeGroup.add(redAtmosphere);
 
     const borders = new THREE.LineSegments(
-      buildAllCountryLines(renderCountries, GLOBE_RADIUS * 1.004),
+      buildMultiCountryLineGeometry(countries, GLOBE_RADIUS * 1.004),
       new THREE.LineBasicMaterial({
         color: 0xd7d2ca,
         transparent: true,
@@ -711,18 +415,26 @@ export default function Globe() {
         opacity: 0.98,
       })
     );
+    selectedMarker.visible = false;
+    selectedMarker.renderOrder = 8;
     globeGroup.add(selectedMarker);
 
     let selectedBorder: THREE.LineSegments | null = null;
     let selectedFillGroup: THREE.Group | null = null;
+    let selectedGlow: THREE.MeshBasicMaterial | null = null;
     let selectedConnectionGroup: THREE.Group | null = null;
     let hoverFillGroup: THREE.Group | null = null;
     let hoverProfileId: string | null = null;
+    let hoverMaterial: THREE.MeshBasicMaterial | null = null;
+    let hoverBorderMaterial: THREE.LineBasicMaterial | null = null;
     let connectionAnimations: ArcAnimation[] = [];
-    let selectedProfileRef = selectedProfile;
-    let selectedCentroid = selectedRenderCountries.length > 0 ? getProfileCentroid(selectedRenderCountries) : null;
+    let selectedProfileRef: GlobeProfile | null = null;
+    let selectedCentroid: { lat: number; lon: number } | null = null;
     let targetCameraZ = 6.4;
     let currentCameraZ = targetCameraZ;
+    let fittedCameraZ = targetCameraZ;
+    let manualZoomOffset = 0;
+    const arcFitPoints: THREE.Vector3[] = [];
     let targetRotationX = 0.35;
     let targetRotationY = -1.4;
     let currentRotationX = targetRotationX;
@@ -730,33 +442,104 @@ export default function Globe() {
     let isDragging = false;
     let hasMovedPointer = false;
     let isTabVisible = !document.hidden;
+    let disposed = false;
     let previousPointer = { x: 0, y: 0 };
     let pointerStart = { x: 0, y: 0 };
+    let hoverPointer: { clientX: number; clientY: number } | null = null;
+    let hoverDirty = false;
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
-    const localCountryByIso3 = new Map(renderCountries.map((country) => [country.properties.iso3, country]));
-    const exactCountryByIso3 = new Map(countries.map((country) => [country.properties.iso3, country]));
+    const pickSphere = new THREE.Sphere(new THREE.Vector3(), GLOBE_RADIUS);
+    const hitPoint = new THREE.Vector3();
+    const localCountryByIso3 = new Map(countries.map((country) => [country.properties.iso3, country]));
 
-    const getCountriesForProfile = (profile: GlobeProfile) => {
-      return resolveProfileCountries(profile, renderCountries, localCountryByIso3);
-    };
-
-    const getExactCountriesForProfile = (profile: GlobeProfile) => {
-      return resolveProfileCountries(profile, countries, exactCountryByIso3);
-    };
-
-    const getProfileCenter = (profileId: string) => {
-      const profile = globeProfiles.find((item) => item.id === profileId);
-      if (!profile) return null;
-      const profileCountries = getCountriesForProfile(profile);
-      if (profileCountries.length === 0) return null;
-      return getProfileCentroid(profileCountries);
-    };
-
+    // Only the text fields of these profiles are editable on the server. Keep the
+    // render data stable when a background profile query finishes or refreshes.
+    const profileEntries = GLOBE_PROFILES.map(profile => ({
+      profile,
+      countries: resolveProfileCountries(profile, countries, localCountryByIso3),
+    }));
+    const profileById = new Map(profileEntries.map(entry => [entry.profile.id, entry]));
+    const profileCenters = new Map(profileEntries.filter(entry => entry.countries.length).map(entry => [
+      entry.profile.id, getProfileCentroid(entry.countries),
+    ]));
+    const findProfileAtLatLon = createProfilePicker(profileEntries);
+    const getProfileCenter = (id: string) => profileCenters.get(id) ?? null;
     const getCountryCenter = (iso3: string) => {
       const country = localCountryByIso3.get(iso3);
-      if (!country) return null;
-      return country.properties.centroid;
+      return country ? getProfileCentroid([country]) : null;
+    };
+
+    // A single merged surface per profile is shared by hover and selection.
+    // Retain these buffers until the scene is disposed, not until the next click.
+    const geometryCache = new Map<string, {
+      surface: THREE.BufferGeometry | null;
+      border: THREE.BufferGeometry;
+      wideBorder: LineSegmentsGeometry;
+    }>();
+    const cachedGeometries = new Set<THREE.BufferGeometry>();
+    const getProfileGeometry = (id: string) => {
+      const cached = geometryCache.get(id);
+      if (cached) return cached;
+      const entry = profileById.get(id)!;
+      const parts: THREE.BufferGeometry[] = [];
+      entry.countries.forEach(country => forEachPolygon(country.geometry, polygon => {
+        const geometry = buildPolygonSurfaceGeometry(polygon, GLOBE_RADIUS * 1.014, entry.profile.flagFocus);
+        if (geometry) parts.push(geometry);
+      }));
+      const surface = parts.length ? mergeGeometries(parts) : null;
+      parts.forEach(part => part.dispose());
+      const border = buildMultiCountryLineGeometry(entry.countries, GLOBE_RADIUS * 1.022);
+      if (surface) cachedGeometries.add(surface);
+      cachedGeometries.add(border);
+      const wideBorder = new LineSegmentsGeometry().setPositions(border.getAttribute("position").array as Float32Array);
+      cachedGeometries.add(wideBorder);
+      const result = { surface, border, wideBorder };
+      geometryCache.set(id, result);
+      return result;
+    };
+
+    // Warm one profile at a time during the existing boot animation, without
+    // blocking the first frame or repeatedly tessellating large regions.
+    const warmQueue = profileEntries.map(entry => entry.profile.id);
+    let warmTimer = 0;
+    const warmNext = () => {
+      if (disposed || warmQueue.length === 0) return;
+      if (typeof window.requestIdleCallback === "function") {
+        warmTimer = window.requestIdleCallback(() => {
+          getProfileGeometry(warmQueue.shift()!);
+          warmNext();
+        }, { timeout: 250 });
+      } else {
+        warmTimer = window.setTimeout(() => {
+          getProfileGeometry(warmQueue.shift()!);
+          warmNext();
+        }, 24);
+      }
+    };
+    warmNext();
+
+    const textures = new Set<THREE.Texture>([earthTexture, earthBump]);
+    const textureCache = new Map<string, Promise<THREE.Texture | null>>();
+    const getTexture = (url: string) => {
+      let result = textureCache.get(url);
+      if (!result) {
+        result = new Promise<THREE.Texture | null>(resolve => {
+          const texture = textureLoader.load(url, loaded => {
+            if (disposed) {
+              loaded.dispose();
+              resolve(null);
+              return;
+            }
+            loaded.colorSpace = THREE.SRGBColorSpace;
+            loaded.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+            resolve(loaded);
+          }, undefined, () => resolve(null));
+          textures.add(texture);
+        });
+        textureCache.set(url, result);
+      }
+      return result;
     };
 
     const disposeObjectMaterial = (material: THREE.Material | THREE.Material[] | undefined) => {
@@ -767,120 +550,163 @@ export default function Globe() {
       }
     };
 
+    const disposeGroup = (group: THREE.Object3D) => {
+      const materials = new Set<THREE.Material>();
+      group.traverse(object => {
+        const mesh = object as THREE.Mesh;
+        if (mesh.geometry && !cachedGeometries.has(mesh.geometry)) mesh.geometry.dispose();
+        if (mesh.material) {
+          (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach(material => materials.add(material));
+        }
+      });
+      materials.forEach(material => disposeObjectMaterial(material));
+    };
+
     const createConnectionArc = (
       start: { lat: number; lon: number },
       end: { lat: number; lon: number },
-      options: { color: number; opacity: number; duration?: number; pulse?: boolean; thick?: boolean }
+      options: { color: number; opacity: number; duration: number; pulse?: boolean; thick?: boolean }
     ) => {
       const curve = buildArcCurve(start, end);
-      const startedAt = performance.now();
-
-      if (options.thick) {
-        const material = new THREE.MeshBasicMaterial({
-          color: options.color,
-          transparent: true,
-          opacity: options.opacity,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-        });
-        const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 108, 0.014, 8, false), material);
-        mesh.geometry.setDrawRange(0, 0);
-        mesh.renderOrder = 7;
-
-        const pulseLines = [0.95, 0.55, 0.24].map((opacity, index) => {
-          const geometry = new THREE.BufferGeometry();
-          geometry.setAttribute("position", new THREE.Float32BufferAttribute(new Array(36).fill(0), 3));
-          const pulseLine = new THREE.Line(
-            geometry,
-            new THREE.LineBasicMaterial({
-              color: index === 0 ? 0xff6a78 : 0xb7081f,
-              transparent: true,
-              opacity,
-              depthWrite: false,
-              blending: THREE.AdditiveBlending,
-            })
-          );
-          pulseLine.renderOrder = 8 + index;
-          pulseLine.visible = false;
-          return pulseLine;
-        });
-
-        connectionAnimations.push({
-          mesh,
-          pulseLines,
-          curve,
-          startedAt,
-          duration: options.duration ?? 2600,
-          pulse: options.pulse,
-        });
-
-        return [mesh, ...pulseLines];
-      }
-
-      const geometry = buildArcGeometry(start, end);
-      const material = new THREE.LineBasicMaterial({
-        color: options.color,
+      arcFitPoints.push(...curve.getPoints(48));
+      // The tube is static: animate its UV-space reveal and traveling highlight
+      // in the shader, eliminating jagged draw ranges and per-frame GPU uploads.
+      const material = new THREE.ShaderMaterial({
+        uniforms: {
+          uColor: { value: new THREE.Color(options.color) },
+          uOpacity: { value: options.opacity },
+          uReveal: { value: 0 },
+          uPulse: { value: -1 },
+        },
+        vertexShader: `
+          varying vec2 vArcUv;
+          varying vec3 vNormal;
+          varying vec3 vView;
+          void main() {
+            vArcUv = uv;
+            vec4 mv = modelViewMatrix * vec4(position, 1.0);
+            vNormal = normalize(normalMatrix * normal);
+            vView = normalize(-mv.xyz);
+            gl_Position = projectionMatrix * mv;
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uColor;
+          uniform float uOpacity;
+          uniform float uReveal;
+          uniform float uPulse;
+          varying vec2 vArcUv;
+          varying vec3 vNormal;
+          varying vec3 vView;
+          void main() {
+            float t = vArcUv.x;
+            float reveal = 1.0 - smoothstep(uReveal - 0.014, uReveal, t);
+            if (reveal < 0.001) discard;
+            float rim = pow(max(0.0, dot(normalize(vNormal), normalize(vView))), 0.65);
+            float headDistance = (t - uReveal + 0.012) / 0.03;
+            float pulseDistance = (t - uPulse) / 0.055;
+            float head = exp(-headDistance * headDistance) * (1.0 - step(1.01, uReveal));
+            float pulse = exp(-pulseDistance * pulseDistance);
+            vec3 color = mix(uColor, vec3(1.0, 0.83, 0.83), max(head, pulse) * 0.85);
+            gl_FragColor = vec4(color, uOpacity * reveal * (0.3 + 0.7 * rim));
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+          }
+        `,
         transparent: true,
-        opacity: options.opacity,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       });
-      const line = new THREE.Line(geometry, material);
-      line.geometry.setDrawRange(0, 0);
-      line.renderOrder = 7;
-      connectionAnimations.push({
-        line,
-        curve,
-        startedAt,
-        duration: options.duration ?? 2200,
+      const mesh = new THREE.Mesh(
+        new THREE.TubeGeometry(curve, isMobileViewport ? 80 : 128, options.thick ? 0.012 : 0.006, 8, false),
+        material
+      );
+      mesh.renderOrder = 7;
+      const group = new THREE.Group();
+      const endpoint = new THREE.MeshBasicMaterial({
+        color: options.color,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
       });
-
-      return [line];
+      const arrival = new THREE.Mesh(new THREE.SphereGeometry(options.thick ? 0.022 : 0.016, 12, 8), endpoint);
+      arrival.position.copy(curve.getPoint(1));
+      arrival.renderOrder = 8;
+      group.add(mesh, arrival);
+      connectionAnimations.push({ material, endpoint, startedAt: performance.now(), duration: options.duration, pulse: !!options.pulse });
+      return group;
     };
 
     const clearConnectionMeshes = () => {
       connectionAnimations = [];
+      arcFitPoints.length = 0;
 
       if (selectedConnectionGroup) {
         globeGroup.remove(selectedConnectionGroup);
-        selectedConnectionGroup.traverse((object) => {
-          const mesh = object as THREE.Mesh | THREE.Line;
-          mesh.geometry?.dispose?.();
-          disposeObjectMaterial(mesh.material as THREE.Material | THREE.Material[] | undefined);
-        });
+        disposeGroup(selectedConnectionGroup);
         selectedConnectionGroup = null;
       }
     };
 
     const clearHoverMeshes = () => {
       hoverProfileId = null;
-      if (!hoverFillGroup) return;
-
-      globeGroup.remove(hoverFillGroup);
-      hoverFillGroup.traverse((object) => {
-        const mesh = object as THREE.Mesh;
-        mesh.geometry?.dispose?.();
-        disposeObjectMaterial(mesh.material as THREE.Material | THREE.Material[] | undefined);
-      });
-      hoverFillGroup = null;
+      if (hoverFillGroup) {
+        globeGroup.remove(hoverFillGroup);
+        disposeGroup(hoverFillGroup);
+        hoverFillGroup = null;
+      }
+      hoverMaterial = null;
+      hoverBorderMaterial = null;
     };
 
     const updateHoverProfile = (profile: GlobeProfile | null) => {
-      if (profile?.id === hoverProfileId) return;
+      const nextId = profile && profile.id !== selectedProfileRef?.id ? profile.id : null;
+      if (nextId === hoverProfileId) return;
       clearHoverMeshes();
+      if (!nextId) return;
 
-      if (!profile || profile.id === selectedProfileRef?.id) return;
-
-      const profileCountries = getCountriesForProfile(profile);
-      if (profileCountries.length === 0) return;
-
-      hoverProfileId = profile.id;
-      hoverFillGroup = buildCountryTintSurfaceGroup(
-        profileCountries,
-        0x2a0b12,
-        0.16,
-        GLOBE_RADIUS * 1.015
-      );
+      const { surface, border, wideBorder } = getProfileGeometry(nextId);
+      hoverProfileId = nextId;
+      hoverFillGroup = new THREE.Group();
+      // Bright additive scarlet fill, visible even for tiny territories.
+      hoverMaterial = new THREE.MeshBasicMaterial({
+        color: 0xff1035,
+        transparent: true,
+        opacity: 0.4,
+        depthWrite: false,
+        side: THREE.FrontSide,
+        blending: THREE.AdditiveBlending,
+      });
+      if (surface) {
+        const mesh = new THREE.Mesh(surface, hoverMaterial);
+        mesh.renderOrder = 4;
+        hoverFillGroup.add(mesh);
+      } else {
+        hoverMaterial.dispose();
+        hoverMaterial = null;
+      }
+      hoverBorderMaterial = new THREE.LineBasicMaterial({
+        color: 0xff4158,
+        transparent: true,
+        opacity: 0.8,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      // Screen-space halo gives the country a visible glow without a full-scene bloom pass.
+      const haloMaterial = new LineMaterial({
+        color: 0xff1738,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      haloMaterial.linewidth = 4;
+      const halo = new LineSegments2(wideBorder, haloMaterial);
+      halo.renderOrder = 5;
+      const outline = new THREE.LineSegments(border, hoverBorderMaterial);
+      outline.renderOrder = 6;
+      hoverFillGroup.add(halo, outline);
       globeGroup.add(hoverFillGroup);
     };
 
@@ -890,20 +716,15 @@ export default function Globe() {
 
       if (selectedBorder) {
         globeGroup.remove(selectedBorder);
-        selectedBorder.geometry.dispose();
-        disposeObjectMaterial(selectedBorder.material as THREE.Material);
+        disposeGroup(selectedBorder);
         selectedBorder = null;
       }
-
       if (selectedFillGroup) {
         globeGroup.remove(selectedFillGroup);
-        selectedFillGroup.traverse((object) => {
-          const mesh = object as THREE.Mesh;
-          mesh.geometry?.dispose?.();
-          disposeObjectMaterial(mesh.material as THREE.Material | THREE.Material[] | undefined);
-        });
+        disposeGroup(selectedFillGroup);
         selectedFillGroup = null;
       }
+      selectedGlow = null;
     };
 
     const buildSelectedConnections = (profile: GlobeProfile) => {
@@ -917,10 +738,10 @@ export default function Globe() {
         const end = getProfileCenter(targetId);
         if (!end) return;
         selectedConnectionGroup?.add(
-          ...createConnectionArc(start, end, {
+          createConnectionArc(start, end, {
             color: 0xffffff,
             opacity: 0.62,
-            duration: 3200,
+            duration: 950,
           })
         );
       });
@@ -930,10 +751,10 @@ export default function Globe() {
         const iran = getProfileCenter("iran");
         if (us && iran) {
           selectedConnectionGroup.add(
-            ...createConnectionArc(us, iran, {
-              color: 0x8e0718,
+            createConnectionArc(profile.id === "iran" ? iran : us, profile.id === "iran" ? us : iran, {
+              color: 0xff183c,
               opacity: 0.95,
-              duration: 3600,
+              duration: 1150,
               pulse: true,
               thick: true,
             })
@@ -945,10 +766,10 @@ export default function Globe() {
         const ukraine = getCountryCenter(EUROPE_UKRAINE_CONNECTION[1]);
         if (ukraine) {
           selectedConnectionGroup.add(
-            ...createConnectionArc(start, ukraine, {
-              color: 0x8e0718,
+            createConnectionArc(start, ukraine, {
+              color: 0xff183c,
               opacity: 0.95,
-              duration: 3600,
+              duration: 1150,
               pulse: true,
               thick: true,
             })
@@ -963,100 +784,85 @@ export default function Globe() {
       }
     };
 
-    const findProfileAtLatLon = (lat: number, lon: number) => {
-      return (
-        globeProfiles.find((profile) => {
-          return getExactCountriesForProfile(profile).some((country) => countryContainsLatLon(country, lat, lon));
-        }) ?? null
-      );
-    };
-
-    const getProfileAtPointer = (event: PointerEvent) => {
+    const getProfileAtPointer = (event: { clientX: number; clientY: number }) => {
       const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height ||
+          event.clientX < rect.left || event.clientX > rect.right ||
+          event.clientY < rect.top || event.clientY > rect.bottom) return null;
       pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
       pointer.y = -(((event.clientY - rect.top) / rect.height) * 2 - 1);
       raycaster.setFromCamera(pointer, camera);
-
-      const [intersection] = raycaster.intersectObject(globeMesh);
-      if (!intersection) return null;
-
-      const localPoint = intersection.point.clone();
-      globeGroup.worldToLocal(localPoint);
-      const { lat, lon } = vectorToLatLon(localPoint);
+      // Analytic sphere intersection avoids raycasting thousands of globe triangles.
+      if (!raycaster.ray.intersectSphere(pickSphere, hitPoint)) return null;
+      globeGroup.worldToLocal(hitPoint);
+      const { lat, lon } = vectorToLatLon(hitPoint);
       return findProfileAtLatLon(lat, lon);
     };
 
-    const selectProfileAtPointer = (event: PointerEvent) => {
-      const profile = getProfileAtPointer(event);
-      if (profile) {
-        setSelectedProfileId(profile.id);
-      }
+    const fitCamera = () => {
+      const rotation = new THREE.Euler(targetRotationX, targetRotationY, 0);
+      const projected = arcFitPoints.map(point => point.clone().applyEuler(rotation));
+      fittedCameraZ = fitGlobeCameraDistance(projected, camera.fov, camera.aspect);
+      targetCameraZ = THREE.MathUtils.clamp(fittedCameraZ + manualZoomOffset, 4.55, fittedCameraZ + 1.8);
     };
 
-    const updateSelectedProfile = (profile: GlobeProfile | null, profileCountries: CountryFeature[]) => {
+    const updateSelectedProfile = (profileId: string | null) => {
+      if (profileId === (selectedProfileRef?.id ?? null)) return;
+      const entry = profileId ? profileById.get(profileId) : undefined;
+      const profile = entry?.profile ?? null;
       selectedProfileRef = profile;
-      selectedCentroid = profileCountries.length > 0 ? getProfileCentroid(profileCountries) : null;
+      selectedCentroid = profile ? getProfileCenter(profile.id) : null;
       clearHoverMeshes();
       clearSelectedMeshes();
+      hoverDirty = true;
+      connectorDirtyRef.current = true;
 
-      if (!profile || profileCountries.length === 0 || !selectedCentroid) return;
-
+      if (!profile || !selectedCentroid) {
+        fitCamera();
+        return;
+      }
       targetRotationX = THREE.MathUtils.degToRad(selectedCentroid.lat);
-      targetRotationY = -THREE.MathUtils.degToRad(selectedCentroid.lon);
+      targetRotationY = nearestRotation(currentRotationY, -THREE.MathUtils.degToRad(selectedCentroid.lon));
 
-      selectedBorder = new THREE.LineSegments(
-        buildMultiCountryLineGeometry(profileCountries, GLOBE_RADIUS * 1.019),
-        new THREE.LineBasicMaterial({
-          color: 0xff1f3d,
-          transparent: true,
-          opacity: 1,
-        })
-      );
+      const { surface, border } = getProfileGeometry(profile.id);
+      selectedBorder = new THREE.LineSegments(border, new THREE.LineBasicMaterial({
+        color: 0xff334c,
+        transparent: true,
+        opacity: 1,
+        depthWrite: false,
+      }));
+      selectedBorder.renderOrder = 4;
       globeGroup.add(selectedBorder);
 
-      const profileFlagTexture = textureLoader.load(
-        profile.flagUrl,
-        (texture) => {
-          texture.colorSpace = THREE.SRGBColorSpace;
-          texture.anisotropy = 8;
-          texture.generateMipmaps = true;
-          texture.minFilter = THREE.LinearMipmapLinearFilter;
-          texture.magFilter = THREE.LinearFilter;
-          texture.wrapS = THREE.ClampToEdgeWrapping;
-          texture.wrapT = THREE.ClampToEdgeWrapping;
-        },
-        undefined,
-        () => {
-          if (selectedProfileRef?.id !== profile.id || selectedFillGroup) return;
-          selectedFillGroup = buildCountrySurfaceGroup(
-            profileCountries,
-            null,
-            GLOBE_RADIUS * 1.012,
-            profile.flagFocus,
-            profile.id === "europe"
-              ? { glowColor: 0x1f4dff, glowOpacity: 0.1, flagOpacity: 0.62 }
-              : undefined
-          );
-          globeGroup.add(selectedFillGroup);
-        }
-      );
-      profileFlagTexture.colorSpace = THREE.SRGBColorSpace;
-      profileFlagTexture.anisotropy = 8;
-      profileFlagTexture.generateMipmaps = true;
-      profileFlagTexture.minFilter = THREE.LinearMipmapLinearFilter;
-      profileFlagTexture.magFilter = THREE.LinearFilter;
-      profileFlagTexture.wrapS = THREE.ClampToEdgeWrapping;
-      profileFlagTexture.wrapT = THREE.ClampToEdgeWrapping;
-      selectedFillGroup = buildCountrySurfaceGroup(
-        profileCountries,
-        profileFlagTexture,
-        GLOBE_RADIUS * 1.012,
-        profile.flagFocus,
-        profile.id === "europe"
-          ? { glowColor: 0x1f4dff, glowOpacity: 0.1, flagOpacity: 0.62 }
-          : undefined
-      );
-      globeGroup.add(selectedFillGroup);
+      selectedFillGroup = new THREE.Group();
+      const currentGroup = selectedFillGroup;
+      if (surface) {
+        selectedGlow = new THREE.MeshBasicMaterial({
+          color: profile.id === "europe" ? 0x1f4dff : 0xff1235,
+          transparent: true,
+          opacity: 0.28,
+          side: THREE.FrontSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const fill = new THREE.Mesh(surface, selectedGlow);
+        fill.renderOrder = 2;
+        currentGroup.add(fill);
+        // Display the highlight immediately; add the flag only when its image is ready.
+        void getTexture(profile.flagUrl).then(texture => {
+          if (!texture || disposed || selectedFillGroup !== currentGroup) return;
+          const flag = new THREE.Mesh(surface, new THREE.MeshBasicMaterial({
+            map: texture,
+            transparent: true,
+            opacity: profile.id === "europe" ? 0.62 : 0.36,
+            side: THREE.FrontSide,
+            depthWrite: false,
+          }));
+          flag.renderOrder = 3;
+          currentGroup.add(flag);
+        });
+      }
+      globeGroup.add(currentGroup);
 
       if (profile.id === "china") {
         const taiwan = localCountryByIso3.get("TWN");
@@ -1097,45 +903,40 @@ export default function Globe() {
       }
 
       if (profile.symbolDecal) {
-        const { symbolDecal } = profile;
-        const addSymbolDecal = (texture: THREE.Texture) => {
-          if (selectedProfileRef?.id !== profile.id || !selectedFillGroup) return;
-
-          texture.colorSpace = THREE.SRGBColorSpace;
-          texture.anisotropy = 8;
-          selectedFillGroup.add(
-            createSurfaceDecal(
-              texture,
-              symbolDecal.lat,
-              symbolDecal.lon,
-              symbolDecal.size,
-              GLOBE_RADIUS * 1.075
-            )
-          );
-        };
-
-        textureLoader.load(symbolDecal.url, addSymbolDecal);
+        const symbolDecal = profile.symbolDecal;
+        void getTexture(symbolDecal.url).then(texture => {
+          if (!texture || disposed || selectedFillGroup !== currentGroup) return;
+          currentGroup.add(createSurfaceDecal(texture, symbolDecal.lat, symbolDecal.lon, symbolDecal.size, GLOBE_RADIUS * 1.075));
+        });
       }
 
       const markerPosition = latLonToVector(
         selectedCentroid.lat,
         selectedCentroid.lon,
-        GLOBE_RADIUS * 1.045
+        GLOBE_ROUTE_RADIUS
       );
       selectedMarker.position.copy(markerPosition);
       selectedMarker.visible = true;
       buildSelectedConnections(profile);
+      fitCamera();
     };
 
     const resize = () => {
       const width = stage.clientWidth;
       const height = stage.clientHeight;
+      if (!width || !height) return;
       renderer.setSize(width, height, false);
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
+      fitCamera();
+      hoverDirty = true;
+      connectorDirtyRef.current = true;
     };
 
+    let activePointerId: number | null = null;
     const onPointerDown = (event: PointerEvent) => {
+      if (!event.isPrimary || event.button !== 0 || activePointerId !== null) return;
+      activePointerId = event.pointerId;
       isDragging = true;
       hasMovedPointer = false;
       pointerStart = { x: event.clientX, y: event.clientY };
@@ -1144,49 +945,73 @@ export default function Globe() {
     };
 
     const onPointerMove = (event: PointerEvent) => {
+      if (!event.isPrimary) return;
       if (!isDragging) {
-        const profile = getProfileAtPointer(event);
-        updateHoverProfile(profile);
-        canvas.style.cursor = profile ? "pointer" : "grab";
+        if (event.pointerType !== "touch") {
+          hoverPointer = { clientX: event.clientX, clientY: event.clientY };
+          hoverDirty = true;
+        }
         return;
+      }
+      if (activePointerId !== event.pointerId) return;
+      if (!hasMovedPointer && Math.hypot(event.clientX - pointerStart.x, event.clientY - pointerStart.y) <= 5) return;
+      if (!hasMovedPointer) {
+        hasMovedPointer = true;
+        targetRotationX = currentRotationX;
+        targetRotationY = currentRotationY;
+        clearHoverMeshes();
+        hoverPointer = null;
       }
       const deltaX = event.clientX - previousPointer.x;
       const deltaY = event.clientY - previousPointer.y;
       previousPointer = { x: event.clientX, y: event.clientY };
-      if (Math.hypot(event.clientX - pointerStart.x, event.clientY - pointerStart.y) > 5) {
-        hasMovedPointer = true;
-      }
       targetRotationY += deltaX * 0.006;
-      targetRotationX += deltaY * 0.006;
-      targetRotationX = THREE.MathUtils.clamp(targetRotationX, -1.35, 1.35);
+      targetRotationX = THREE.MathUtils.clamp(targetRotationX + deltaY * 0.006, -1.35, 1.35);
     };
 
     const onPointerLeave = () => {
+      hoverPointer = null;
+      hoverDirty = false;
       if (!isDragging) {
         clearHoverMeshes();
         canvas.style.cursor = "grab";
       }
     };
 
-    const onPointerUp = (event: PointerEvent) => {
+    const finishPointer = (event: PointerEvent, cancelled: boolean) => {
+      if (event.pointerId !== activePointerId) return;
       isDragging = false;
-      if (canvas.hasPointerCapture(event.pointerId)) {
-        canvas.releasePointerCapture(event.pointerId);
+      activePointerId = null;
+      if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+      if (cancelled) {
+        onPointerLeave();
+        return;
       }
       if (!hasMovedPointer) {
-        selectProfileAtPointer(event);
+        const profile = getProfileAtPointer(event);
+        if (profile) {
+          updateSelectedProfile(profile.id);
+          setSelectedProfileId(profile.id);
+        }
+      }
+      if (event.pointerType !== "touch") {
+        hoverPointer = { clientX: event.clientX, clientY: event.clientY };
+        hoverDirty = true;
       }
     };
+    const onPointerUp = (event: PointerEvent) => finishPointer(event, false);
+    const onPointerCancel = (event: PointerEvent) => finishPointer(event, true);
 
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
-      targetCameraZ = THREE.MathUtils.clamp(targetCameraZ + event.deltaY * 0.0032, 4.55, 7.25);
+      targetCameraZ = THREE.MathUtils.clamp(targetCameraZ + event.deltaY * 0.0032, 4.55, fittedCameraZ + 1.8);
+      manualZoomOffset = targetCameraZ - fittedCameraZ;
     };
 
     canvas.addEventListener("pointerdown", onPointerDown);
     canvas.addEventListener("pointermove", onPointerMove);
     canvas.addEventListener("pointerup", onPointerUp);
-    canvas.addEventListener("pointercancel", onPointerUp);
+    canvas.addEventListener("pointercancel", onPointerCancel);
     canvas.addEventListener("pointerleave", onPointerLeave);
     canvas.addEventListener("wheel", onWheel, { passive: false });
     const onVisibilityChange = () => {
@@ -1195,140 +1020,139 @@ export default function Globe() {
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("resize", resize);
 
+    const resizeObserver = new ResizeObserver(resize);
+    resizeObserver.observe(stage);
+    const connectorPoint = new THREE.Vector3();
+    const cameraDirection = new THREE.Vector3();
+    const projectedPoint = new THREE.Vector3();
+    const lineAttributes = new Map<string, string>();
     const updateConnector = () => {
       const line = connectorLineRef.current;
       const infoCard = infoCardRef.current;
-      if (!line || !infoCard || !selectedProfileRef || !selectedCentroid) {
-        line?.setAttribute("opacity", "0");
+      if (!line) return;
+      const setAttribute = (name: string, value: string) => {
+        if (lineAttributes.get(name) !== value) {
+          line.setAttribute(name, value);
+          lineAttributes.set(name, value);
+        }
+      };
+      if (!infoCard || !selectedProfileRef || !selectedCentroid) {
+        setAttribute("opacity", "0");
         return;
       }
 
+      // Use the same current matrix and marker as the WebGL render. Never draw
+      // the screen-space connector through the planet from a hidden marker.
+      connectorPoint.copy(selectedMarker.position).applyMatrix4(globeGroup.matrixWorld);
+      cameraDirection.copy(camera.position).sub(connectorPoint);
+      if (connectorPoint.dot(cameraDirection) <= 0) {
+        setAttribute("opacity", "0");
+        return;
+      }
+      projectedPoint.copy(connectorPoint).project(camera);
       const stageRect = stage.getBoundingClientRect();
       const cardRect = infoCard.getBoundingClientRect();
-      const selectedPoint = latLonToVector(
-        selectedCentroid.lat,
-        selectedCentroid.lon,
-        GLOBE_RADIUS * 1.06
-      )
-        .applyMatrix4(globeGroup.matrixWorld)
-        .project(camera);
-
-      const x1 = ((selectedPoint.x + 1) / 2) * stageRect.width;
-      const y1 = ((-selectedPoint.y + 1) / 2) * stageRect.height;
+      const x1 = ((projectedPoint.x + 1) / 2) * stageRect.width;
+      const y1 = ((-projectedPoint.y + 1) / 2) * stageRect.height;
       const x2 = cardRect.left - stageRect.left + 18;
       const y2 = cardRect.top - stageRect.top + Math.min(cardRect.height * 0.5, 96);
 
-      line.setAttribute("x1", String(x1));
-      line.setAttribute("y1", String(y1));
-      line.setAttribute("x2", String(x2));
-      line.setAttribute("y2", String(y2));
-      line.setAttribute("opacity", selectedPoint.z < 1 ? "0.8" : "0");
+      setAttribute("x1", x1.toFixed(1));
+      setAttribute("y1", y1.toFixed(1));
+      setAttribute("x2", x2.toFixed(1));
+      setAttribute("y2", y2.toFixed(1));
+      setAttribute("opacity", projectedPoint.z < 1 ? "0.8" : "0");
     };
 
     let animationFrame = 0;
-    const animate = () => {
+    let lastFrameTime = performance.now();
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const animate = (now: number) => {
       animationFrame = requestAnimationFrame(animate);
+      const dt = Math.min(0.05, Math.max(0, (now - lastFrameTime) / 1000));
+      lastFrameTime = now;
       if (!isTabVisible) return;
-      currentRotationX = THREE.MathUtils.lerp(currentRotationX, targetRotationX, isDragging ? 0.18 : 0.055);
-      currentRotationY = THREE.MathUtils.lerp(currentRotationY, targetRotationY, isDragging ? 0.18 : 0.055);
-      currentCameraZ = THREE.MathUtils.lerp(currentCameraZ, targetCameraZ, 0.09);
+
+      const moving = Math.abs(currentRotationX - targetRotationX) > 0.0001 ||
+        Math.abs(currentRotationY - targetRotationY) > 0.0001 ||
+        Math.abs(currentCameraZ - targetCameraZ) > 0.0001;
+      // Frame-rate independent damping, faster selection and shortest-path rotation.
+      const damping = reducedMotion ? 1 : 1 - Math.exp(-dt * (isDragging ? 23 : 10));
+      currentRotationX = THREE.MathUtils.lerp(currentRotationX, targetRotationX, damping);
+      currentRotationY = THREE.MathUtils.lerp(currentRotationY, targetRotationY, damping);
+      currentCameraZ = THREE.MathUtils.lerp(currentCameraZ, targetCameraZ, reducedMotion ? 1 : 1 - Math.exp(-dt * 12));
+      if (!moving) {
+        currentRotationX = targetRotationX;
+        currentRotationY = targetRotationY;
+        currentCameraZ = targetCameraZ;
+      }
       camera.position.z = currentCameraZ;
-      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
       globeGroup.rotation.x = currentRotationX;
       globeGroup.rotation.y = currentRotationY;
-      if (selectedFillGroup) {
-        const glowMaterials = selectedFillGroup.userData.glowMaterials as THREE.MeshBasicMaterial[] | undefined;
-        glowMaterials?.forEach((material) => {
-          material.opacity = 0.16 + Math.sin(Date.now() * 0.0024) * 0.07;
-        });
+      globeGroup.updateWorldMatrix(true, false);
+
+      // Process the most recent pointer once per animation frame, including
+      // stationary cursors while a selected country rotates into view.
+      if (!isDragging && hoverPointer && (hoverDirty || moving)) {
+        const profile = getProfileAtPointer(hoverPointer);
+        updateHoverProfile(profile);
+        canvas.style.cursor = profile ? "pointer" : "grab";
+        hoverDirty = false;
       }
-      if (hoverFillGroup) {
-        const tintMaterials = hoverFillGroup.userData.tintMaterials as THREE.MeshBasicMaterial[] | undefined;
-        const targetOpacity = (hoverFillGroup.userData.targetOpacity as number | undefined) ?? 0.24;
-        tintMaterials?.forEach((material) => {
-          material.opacity = THREE.MathUtils.lerp(material.opacity, targetOpacity, 0.045);
-        });
+
+      if (selectedGlow) {
+        selectedGlow.opacity = 0.25 + (reducedMotion ? 0 : Math.sin(now * 0.0024) * 0.035);
       }
-      connectionAnimations.forEach((animation) => {
-        const elapsed = performance.now() - animation.startedAt;
-        const reveal = THREE.MathUtils.smoothstep(Math.min(elapsed / animation.duration, 1), 0, 1);
-
-        if (animation.line) {
-          const count = animation.line.geometry.getAttribute("position").count;
-          animation.line.geometry.setDrawRange(0, Math.max(2, Math.floor(count * reveal)));
-        }
-
-        if (animation.mesh) {
-          const count = animation.mesh.geometry.index?.count ?? animation.mesh.geometry.getAttribute("position").count;
-          animation.mesh.geometry.setDrawRange(0, Math.max(6, Math.floor(count * reveal)));
-          const material = animation.mesh.material as THREE.MeshBasicMaterial;
-          if (animation.pulse) {
-            material.opacity = 0.72 + Math.sin(performance.now() * 0.0028) * 0.08;
-          }
-        }
-
-        if (animation.pulseLines && animation.pulse) {
-          const pulseProgress = (performance.now() * 0.00013) % 1;
-          const segmentLength = 0.2;
-          animation.pulseLines.forEach((pulseLine, lineIndex) => {
-            const positions: number[] = [];
-            const lineLength = segmentLength * (1 - lineIndex * 0.18);
-            const offset = lineIndex * 0.045;
-            const start = Math.max(0, pulseProgress - lineLength - offset);
-            const end = Math.min(1, pulseProgress - offset);
-            const isVisible = reveal > 0.45 && end > start;
-
-            if (!isVisible) {
-              pulseLine.visible = false;
-              return;
-            }
-
-            for (let index = 0; index < 12; index += 1) {
-              const progress = THREE.MathUtils.lerp(start, end, index / 11);
-              const point = animation.curve.getPoint(progress);
-              positions.push(point.x, point.y, point.z);
-            }
-
-            pulseLine.geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-            pulseLine.geometry.attributes.position.needsUpdate = true;
-            pulseLine.visible = true;
-          });
-        }
-      });
-      if (!isMobileViewport) {
-        stars.rotation.y += 0.00022;
+      if (hoverMaterial) {
+        hoverMaterial.opacity = THREE.MathUtils.lerp(hoverMaterial.opacity, 0.76, reducedMotion ? 1 : 1 - Math.exp(-dt * 22));
       }
-      updateConnector();
+      if (hoverBorderMaterial) {
+        hoverBorderMaterial.opacity = THREE.MathUtils.lerp(hoverBorderMaterial.opacity, 1, reducedMotion ? 1 : 1 - Math.exp(-dt * 22));
+      }
+      for (const animation of connectionAnimations) {
+        const elapsed = Math.max(0, now - animation.startedAt);
+        const reveal = reducedMotion ? 1 : THREE.MathUtils.smoothstep(elapsed / animation.duration, 0, 1);
+        animation.material.uniforms.uReveal.value = reveal >= 1 ? 1.015 : reveal;
+        animation.endpoint.opacity = 0.9 * THREE.MathUtils.smoothstep(reveal, 0.9, 1);
+        if (animation.pulse && !reducedMotion && elapsed >= animation.duration) {
+          animation.material.uniforms.uPulse.value = ((elapsed - animation.duration) / 2300 % 1) * 1.2 - 0.1;
+        }
+      }
+      if (!isMobileViewport && !reducedMotion) {
+        stars.rotation.y += dt * 0.0132;
+      }
       renderer.render(scene, camera);
+      if (moving || connectorDirtyRef.current) {
+        updateConnector();
+        connectorDirtyRef.current = false;
+      }
     };
 
     resize();
-    updateSelectedProfile(selectedProfile, selectedRenderCountries);
-    animate();
+    updateSelectedProfile(selectedProfileId);
+    animationFrame = requestAnimationFrame(animate);
 
     globeApiRef.current = {
       focusProfile: updateSelectedProfile,
       dispose: () => {
+        disposed = true;
         cancelAnimationFrame(animationFrame);
+        if (typeof window.cancelIdleCallback === "function") window.cancelIdleCallback(warmTimer);
+        else window.clearTimeout(warmTimer);
+        resizeObserver.disconnect();
         window.removeEventListener("resize", resize);
         canvas.removeEventListener("pointerdown", onPointerDown);
         canvas.removeEventListener("pointermove", onPointerMove);
         canvas.removeEventListener("pointerup", onPointerUp);
-        canvas.removeEventListener("pointercancel", onPointerUp);
+        canvas.removeEventListener("pointercancel", onPointerCancel);
         canvas.removeEventListener("pointerleave", onPointerLeave);
         canvas.removeEventListener("wheel", onWheel);
         document.removeEventListener("visibilitychange", onVisibilityChange);
+        disposeGroup(scene);
+        cachedGeometries.forEach(geometry => geometry.dispose());
+        textures.forEach(texture => texture.dispose());
         renderer.dispose();
-        scene.traverse((object) => {
-          const mesh = object as THREE.Mesh;
-          mesh.geometry?.dispose?.();
-          const material = mesh.material as THREE.Material | THREE.Material[] | undefined;
-          if (Array.isArray(material)) {
-            material.forEach((item) => item.dispose());
-          } else {
-            material?.dispose?.();
-          }
-        });
       },
     };
 
@@ -1336,11 +1160,11 @@ export default function Globe() {
       globeApiRef.current?.dispose();
       globeApiRef.current = null;
     };
-  }, [countries, renderCountries, cityLights, globeProfiles]);
+  }, [countries, cityLights]);
 
   useEffect(() => {
-    globeApiRef.current?.focusProfile(selectedProfile, selectedRenderCountries);
-  }, [selectedRenderCountries, selectedProfile]);
+    globeApiRef.current?.focusProfile(selectedProfileId);
+  }, [selectedProfileId]);
 
   const startInfoCardDrag = (event: React.PointerEvent<HTMLDivElement>) => {
     const stage = stageRef.current;
@@ -1491,7 +1315,7 @@ export default function Globe() {
 
             <canvas ref={canvasRef} className="globe-canvas" aria-label="Interactive 3D globe" />
             <svg className="globe-connector" aria-hidden="true">
-              <line ref={connectorLineRef} />
+              <line ref={connectorLineRef} opacity="0" />
             </svg>
             {selectedProfile && (
               <div

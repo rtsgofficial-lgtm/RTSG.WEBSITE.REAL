@@ -500,6 +500,14 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         {children}
       </main>
 
+      {isNewsPage && !isAdminPage && (
+        <footer className="border-t border-[#3b0b16] bg-[#070607] px-4 py-6 text-center text-xs font-semibold text-[#f6f1ea]/65">
+          <nav aria-label="Publisher information" className="flex flex-wrap justify-center gap-5">
+            <a href="https://rtsg.org/about" className="hover:text-white">About RTSG</a>
+            <a href="https://rtsg.org/contact" className="hover:text-white">Contact</a>
+          </nav>
+        </footer>
+      )}
       {showNav && (
         <footer className={`border-t border-white/5 py-8 ${isEditorialPage ? "editorial-footer mt-0" : "mt-16"}`}>
           <div className="container text-center text-sm text-muted-foreground">

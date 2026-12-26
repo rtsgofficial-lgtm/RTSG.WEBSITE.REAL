@@ -1,3 +1,4 @@
+import React from "react";
 import { ArrowLeft, Clock } from "lucide-react";
 
 export type NewsArticleViewData = {
@@ -13,13 +14,18 @@ export type NewsArticleViewData = {
   authorName?: string | null;
   authorXUrl?: string | null;
   createdAt?: string | Date | null;
+  publishedAt?: string | Date | null;
 };
 
-function formatDate(value?: string | Date | null) {
-  return new Date(value ?? Date.now()).toLocaleDateString("en-US", {
+function formatDate(value: Date) {
+  return value.toLocaleString("en-US", {
     month: "long",
     day: "numeric",
     year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "UTC",
+    timeZoneName: "short",
   });
 }
 
@@ -50,28 +56,55 @@ function AuthorByline({ article }: { article: NewsArticleViewData }) {
 export default function NewsArticleView({
   article,
   onBack,
+  backHref,
   backLabel = "RTSG News",
   preview = false,
 }: {
   article: NewsArticleViewData;
-  onBack: () => void;
+  onBack?: () => void;
+  backHref?: string;
   backLabel?: string;
   preview?: boolean;
 }) {
   const tags = Array.isArray(article.tags) ? article.tags : [];
+  const publishedDate = article.publishedAt ?? article.createdAt;
+  const date = publishedDate ? new Date(publishedDate) : null;
+  const backClass =
+    "mb-8 flex items-center gap-2 text-xs font-black uppercase tracking-[0.12em] text-[#f6f1ea]/62 hover:text-[#ff304f]";
 
   return (
     <article className="min-h-screen bg-[#050506] text-[#f6f1ea]">
       <header className="border-b border-[#3b0b16] bg-[#070607] px-4 py-5 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-5xl">
-          <button
-            type="button"
-            onClick={onBack}
-            className="mb-8 flex items-center gap-2 text-xs font-black uppercase tracking-[0.12em] text-[#f6f1ea]/62 hover:text-[#ff304f]"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            {backLabel}
-          </button>
+          {backHref ? (
+            <a
+              href={backHref}
+              onClick={
+                onBack
+                  ? event => {
+                      if (
+                        !event.ctrlKey &&
+                        !event.metaKey &&
+                        !event.shiftKey &&
+                        !event.altKey
+                      ) {
+                        event.preventDefault();
+                        onBack();
+                      }
+                    }
+                  : undefined
+              }
+              className={backClass}
+            >
+              <ArrowLeft className="h-4 w-4" />
+              {backLabel}
+            </a>
+          ) : (
+            <button type="button" onClick={onBack} className={backClass}>
+              <ArrowLeft className="h-4 w-4" />
+              {backLabel}
+            </button>
+          )}
           <div className="mb-3 flex flex-wrap items-center gap-3">
             <p className="text-xs font-black uppercase tracking-[0.14em] text-[#d9152f]">
               {article.category || "Editorials"}
@@ -109,10 +142,15 @@ export default function NewsArticleView({
           )}
           <div className="mt-6 flex flex-wrap gap-4 border-t border-[#3b0b16] pt-3 text-xs font-semibold uppercase tracking-[0.1em] text-[#f6f1ea]/50">
             <AuthorByline article={article} />
-            <span className="inline-flex items-center gap-1">
-              <Clock className="h-3.5 w-3.5" />
-              {formatDate(article.createdAt)}
-            </span>
+            {date && !Number.isNaN(date.getTime()) && (
+              <time
+                dateTime={date.toISOString()}
+                className="inline-flex items-center gap-1"
+              >
+                <Clock className="h-3.5 w-3.5" />
+                {formatDate(date)}
+              </time>
+            )}
           </div>
         </div>
       </header>
@@ -121,7 +159,7 @@ export default function NewsArticleView({
         <div className="mx-auto max-w-6xl border-x border-b border-[#3b0b16]">
           <img
             src={article.coverImageUrl}
-            alt=""
+            alt={article.title}
             className="max-h-[34rem] w-full object-cover"
           />
         </div>

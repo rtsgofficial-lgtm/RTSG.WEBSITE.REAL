@@ -3,12 +3,31 @@ import {
   getArticleById,
   getArticles,
   getNewsArticleById,
+  getFeaturedNewsArticle,
+  getNewsSitemapEntries,
   getNewsArticles,
 } from "../db";
 import { ENV } from "./env";
 import { createNewsArticlePath } from "@shared/newsSlugs";
+import {
+  getNewsCategoryBySlug,
+  NEWS_CATEGORIES,
+  NEWS_CATEGORY_SLUGS,
+} from "@shared/newsCategories";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import superjson from "superjson";
+import NewsArticleView from "../../client/src/components/NewsArticleView";
+import { publicNewsArticle, safeNewsUrl } from "./newsHtml";
 
 const SITE_NAME = "RTSG";
+const NEWS_NAME = "RTSG News";
+const NEWS_ORIGIN = "https://news.rtsg.org";
+const NEWS_DESCRIPTION =
+  "Independent news, analysis, and commentary from RTSG covering international affairs, economics, and US politics.";
+const NEWS_WINDOW = 48 * 60 * 60 * 1000;
+const publisherFooter =
+  '<footer aria-label="Publisher information"><nav><a href="https://rtsg.org/about">About RTSG</a> · <a href="https://rtsg.org/contact">Contact</a></nav></footer>';
 const DEFAULT_TITLE = "RTSG";
 const DEFAULT_DESCRIPTION =
   "RTSG is the preeminent thought-leader of the internet.";
@@ -25,6 +44,11 @@ type PageMeta = {
   publishedTime?: Date | string | null;
   modifiedTime?: Date | string | null;
   author?: string | null;
+  siteName?: string;
+  jsonLd?: Record<string, unknown>;
+  body?: string;
+  bootstrap?: Record<string, unknown>;
+  status?: number;
 };
 
 function escapeHtml(value: string) {
@@ -146,6 +170,76 @@ async function getArticlePageMeta(pathname: string): Promise<PageMeta | null> {
   };
 }
 
+function newsUrl(article: { id: number; title: string }) {
+  return canonicalForPath(
+    createNewsArticlePath(article, { subdomain: true }),
+    NEWS_ORIGIN
+  );
+}
+
+function newsPublicationDate(article: {
+  publishedAt?: Date | string | null;
+  createdAt: Date | string;
+}) {
+  return toIsoDate(article.publishedAt) ?? toIsoDate(article.createdAt);
+}
+
+function newsModifiedDate(article: {
+  publishedAt?: Date | string | null;
+  createdAt: Date | string;
+  editedAt?: Date | string | null;
+}) {
+  const published = newsPublicationDate(article);
+  const edited = toIsoDate(article.editedAt);
+  return edited && (!published || edited > published) ? edited : published;
+}
+
+function jsonForHtml(value: unknown) {
+  // JSON is embedded in a script element. Prevent arbitrary content closing that element.
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026");
+}
+
+type NewsArticle = NonNullable<Awaited<ReturnType<typeof getNewsArticleById>>>;
+
+function articleStructuredData(
+  article: NewsArticle,
+  canonicalUrl: string,
+  description: string
+) {
+  const name = article.authorName?.trim() || SITE_NAME;
+  const authorUrl = safeNewsUrl(article.authorXUrl, true);
+  const image = safeNewsUrl(article.coverImageUrl, true);
+  return {
+    "@context": "https://schema.org",
+    "@type": "NewsArticle",
+    mainEntityOfPage: { "@type": "WebPage", "@id": canonicalUrl },
+    url: canonicalUrl,
+    headline: article.title,
+    description,
+    inLanguage: "en",
+    articleSection: article.category,
+    keywords: article.tags.join(", "),
+    datePublished: newsPublicationDate(article),
+    dateModified: newsModifiedDate(article),
+    ...(image && { image: [absoluteUrl(image, NEWS_ORIGIN)] }),
+    author: {
+      "@type":
+        name === "RTSG" || name === NEWS_NAME ? "Organization" : "Person",
+      name,
+      ...(authorUrl && { url: absoluteUrl(authorUrl, NEWS_ORIGIN) }),
+    },
+    publisher: {
+      "@type": "Organization",
+      name: NEWS_NAME,
+      url: NEWS_ORIGIN + "/",
+      logo: { "@type": "ImageObject", url: DEFAULT_IMAGE },
+    },
+  };
+}
+
 async function getNewsArticlePageMeta(
   pathname: string,
   options: { subdomain?: boolean; origin?: string } = {}
@@ -156,40 +250,37 @@ async function getNewsArticlePageMeta(
       : /^\/news\/articles\/(\d+)(?:\/[^/]+)?\/?$/
   );
   if (!match) return null;
-
   const articleId = Number(match[1]);
-  if (!Number.isFinite(articleId)) return null;
+  const article =
+    Number.isSafeInteger(articleId) && articleId > 0
+      ? await getNewsArticleById(articleId)
+      : undefined;
 
-  const article = await getNewsArticleById(articleId);
-  const canonicalUrl = article
-    ? canonicalForPath(
-        createNewsArticlePath(article, { subdomain: options.subdomain }),
-        options.origin
-      )
-    : canonicalForPath(
-        options.subdomain
-          ? `/articles/${articleId}`
-          : `/news/articles/${articleId}`,
-        options.origin
-      );
-
-  if (!article) {
+  if (!article || !article.isPublished || article.status !== "published") {
     return {
       title: "News article not found | RTSG News",
       description: "This RTSG News article is unavailable or has been removed.",
-      canonicalUrl,
+      canonicalUrl: canonicalForPath(pathname, options.origin),
       imageUrl: DEFAULT_IMAGE,
       imageAlt: SITE_NAME,
       type: "website",
       robots: "noindex, nofollow",
+      siteName: NEWS_NAME,
+      status: 404,
+      body:
+        '<main><h1>News article not found</h1><a href="' +
+        NEWS_ORIGIN +
+        '/">Back to RTSG News</a></main>',
     };
   }
 
+  const canonicalUrl = newsUrl(article);
+  const safeArticle = publicNewsArticle(article);
   const description = truncate(
-    (article.subtitle && article.subtitle.trim()) ||
-      (article.excerpt && article.excerpt.trim()) ||
-      textFromHtml(article.content) ||
-      DEFAULT_DESCRIPTION,
+    article.subtitle?.trim() ||
+      article.excerpt?.trim() ||
+      textFromHtml(safeArticle.content) ||
+      NEWS_DESCRIPTION,
     180
   );
 
@@ -197,17 +288,124 @@ async function getNewsArticlePageMeta(
     title: `${article.title} | RTSG News`,
     description,
     canonicalUrl,
-    imageUrl: article.coverImageUrl
-      ? absoluteUrl(article.coverImageUrl, options.origin)
+    imageUrl: safeArticle.coverImageUrl
+      ? absoluteUrl(safeArticle.coverImageUrl, NEWS_ORIGIN)
       : DEFAULT_IMAGE,
     imageAlt: article.title,
     type: "article",
+    siteName: NEWS_NAME,
     robots:
       "index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1",
-    publishedTime: article.createdAt,
-    modifiedTime: article.editedAt ?? article.updatedAt,
+    publishedTime: newsPublicationDate(article),
+    modifiedTime: newsModifiedDate(article),
     author: article.authorName,
+    jsonLd: articleStructuredData(article, canonicalUrl, description),
+    bootstrap: { kind: "article", id: article.id, article: safeArticle },
+    body:
+      renderToStaticMarkup(
+        createElement(NewsArticleView, {
+          article: safeArticle,
+          backHref: options.subdomain ? "/" : "/news",
+        })
+      ) + publisherFooter,
   };
+}
+
+// Lists need card fields, not dozens of full article bodies, in initial HTML.
+function newsCard(article: NewsArticle) {
+  return {
+    id: article.id,
+    title: article.title,
+    subtitle: article.subtitle,
+    excerpt: article.excerpt,
+    coverImageUrl: safeNewsUrl(article.coverImageUrl, true) ?? null,
+    category: article.category,
+    tags: article.tags,
+    status: article.status,
+    authorName: article.authorName,
+    createdAt: article.createdAt,
+    publishedAt: article.publishedAt,
+  };
+}
+
+async function getNewsListingMeta(
+  pathname: string,
+  subdomain: boolean
+): Promise<PageMeta | null> {
+  const base = subdomain ? "" : "/news";
+  const path = pathname.replace(/\/+$/, "") || "/";
+  const home = subdomain ? path === "/" : path === base;
+  const slug = subdomain
+    ? path.slice(1)
+    : path.startsWith(base + "/")
+      ? path.slice(base.length + 1)
+      : "";
+  const category = getNewsCategoryBySlug(slug);
+  const privatePage = slug === "search" || slug === "preview";
+  if (!home && !category && !privatePage) return null;
+
+  const title = category
+    ? `${category} | RTSG News`
+    : privatePage
+      ? `${slug === "search" ? "Search" : "Preview"} | RTSG News`
+      : NEWS_NAME;
+  const meta: PageMeta = {
+    title,
+    description: category
+      ? `Latest RTSG News stories filed under ${category}.`
+      : NEWS_DESCRIPTION,
+    canonicalUrl: canonicalForPath(home ? "/" : "/" + slug, NEWS_ORIGIN),
+    imageUrl: DEFAULT_IMAGE,
+    imageAlt: NEWS_NAME,
+    type: "website",
+    siteName: NEWS_NAME,
+    robots: privatePage
+      ? "noindex, follow"
+      : "index, follow, max-image-preview:large",
+  };
+  if (privatePage) return meta;
+
+  const articles = await getNewsArticles({
+    limit: category ? 30 : 9,
+    category,
+  });
+  const featured = home ? await getFeaturedNewsArticle() : undefined;
+  meta.bootstrap = {
+    kind: "listing",
+    category,
+    articles: articles.map(newsCard),
+    ...(home && { featured: featured ? newsCard(featured) : null }),
+  };
+
+  const entries =
+    featured && !articles.some(a => a.id === featured.id)
+      ? [featured, ...articles]
+      : articles;
+  const categoryLinks = NEWS_CATEGORIES.map(
+    name =>
+      `<a href="${base}/${NEWS_CATEGORY_SLUGS[name]}">${escapeHtml(name)}</a>`
+  ).join(" ");
+  const articleLinks = entries
+    .map(article => {
+      const date = newsPublicationDate(article);
+      return `<article class="border-b border-[#3b0b16] py-6"><h2 class="font-serif text-3xl font-black"><a href="${escapeHtml(createNewsArticlePath(article, { subdomain }))}">${escapeHtml(article.title)}</a></h2>${article.subtitle || article.excerpt ? `<p>${escapeHtml(article.subtitle || article.excerpt || "")}</p>` : ""}<p>${escapeHtml(article.authorName || SITE_NAME)}${date ? ` · <time datetime="${date}">${date.slice(0, 10)}</time>` : ""}</p></article>`;
+    })
+    .join("");
+  meta.body = `<main class="min-h-screen bg-[#050506] text-[#f6f1ea] mx-auto px-6 py-10"><h1 class="font-serif text-5xl font-black">${escapeHtml(category || NEWS_NAME)}</h1><nav class="flex flex-wrap gap-4 py-4"><a href="${base || "/"}">RTSG News</a> ${categoryLinks}</nav>${articleLinks}</main>${publisherFooter}`;
+  if (home)
+    meta.jsonLd = {
+      "@context": "https://schema.org",
+      "@type": "WebSite",
+      name: NEWS_NAME,
+      url: NEWS_ORIGIN + "/",
+      inLanguage: "en",
+      publisher: {
+        "@type": "Organization",
+        name: NEWS_NAME,
+        url: NEWS_ORIGIN + "/",
+      },
+    };
+  return meta;
 }
 
 async function getPageMeta(
@@ -220,6 +418,8 @@ async function getPageMeta(
     origin: options.origin,
   });
   if (newsArticleMeta) return newsArticleMeta;
+  const newsListingMeta = await getNewsListingMeta(pathname, subdomain);
+  if (newsListingMeta) return newsListingMeta;
 
   if (!subdomain) {
     const articleMeta = await getArticlePageMeta(pathname);
@@ -238,7 +438,12 @@ async function getPageMeta(
   };
 
   if (pathname === "/archive" || pathname.startsWith("/archive/")) {
-    return { ...baseMeta, title: "Restricted Research Archive | RTSG", description: "RTSG restricted research repository.", robots: "noindex, nofollow, noarchive" };
+    return {
+      ...baseMeta,
+      title: "Restricted Research Archive | RTSG",
+      description: "RTSG restricted research repository.",
+      robots: "noindex, nofollow, noarchive",
+    };
   }
 
   if (pathname === "/articles") {
@@ -293,7 +498,7 @@ function buildMetaTags(meta: PageMeta) {
     `<meta property="og:image:alt" content="${escapeHtml(meta.imageAlt)}" />`,
     `<meta property="og:url" content="${escapeHtml(meta.canonicalUrl)}" />`,
     `<meta property="og:type" content="${meta.type}" />`,
-    `<meta property="og:site_name" content="${SITE_NAME}" />`,
+    `<meta property="og:site_name" content="${escapeHtml(meta.siteName || SITE_NAME)}" />`,
     `<meta name="twitter:card" content="summary_large_image" />`,
     `<meta name="twitter:title" content="${escapeHtml(meta.title)}" />`,
     `<meta name="twitter:description" content="${escapeHtml(meta.description)}" />`,
@@ -313,10 +518,14 @@ function buildMetaTags(meta: PageMeta) {
       `<meta property="article:author" content="${escapeHtml(author)}" />`
     );
 
+  if (meta.jsonLd)
+    tags.push(
+      `<script type="application/ld+json" id="rtsg-seo-jsonld">${jsonForHtml(meta.jsonLd)}</script>`
+    );
   return tags.join("\n    ");
 }
 
-export async function injectSeoMetadata(
+export async function renderSeoPage(
   html: string,
   originalUrl: string,
   req?: Request
@@ -335,14 +544,86 @@ export async function injectSeoMetadata(
     )
     .replace(/\s*<link\s+rel="canonical"[^>]*>\s*/gi, "");
 
-  return withoutExistingSeo.replace(
+  let page = withoutExistingSeo.replace(
     "</head>",
-    `    ${buildMetaTags(meta)}\n  </head>`
+    () => `    ${buildMetaTags(meta)}\n  </head>`
+  );
+  if (meta.body) {
+    page = page.replace(
+      /<div id="root"><\/div>/i,
+      () => `<div id="root">${meta.body}</div>`
+    );
+  }
+  if (meta.bootstrap) {
+    page = page.replace(
+      "</head>",
+      () =>
+        `<script type="application/json" id="rtsg-news-bootstrap">${jsonForHtml(superjson.serialize(meta.bootstrap))}</script>\n</head>`
+    );
+  }
+  return { html: page, status: meta.status ?? 200 };
+}
+
+// Keep the existing helper available to callers that only need HTML.
+export async function injectSeoMetadata(
+  html: string,
+  originalUrl: string,
+  req?: Request
+) {
+  return (await renderSeoPage(html, originalUrl, req)).html;
+}
+
+function sitemapXml(entries: string[], news = false) {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"${news ? ' xmlns:news="http://www.google.com/schemas/sitemap-news/0.9"' : ""}>
+${entries.join("\n")}
+</urlset>
+`;
+}
+
+function sitemapEntry(url: string, lastmod?: string) {
+  return `  <url><loc>${escapeXml(url)}</loc>${lastmod ? `<lastmod>${lastmod}</lastmod>` : ""}</url>`;
+}
+
+export function buildNewsSitemap(
+  articles: Pick<
+    NewsArticle,
+    "id" | "title" | "createdAt" | "publishedAt" | "isPublished" | "status"
+  >[],
+  now = new Date()
+) {
+  const recent = articles
+    .filter(article => {
+      if (article.status !== "published" || !article.isPublished) return false;
+      const date = newsPublicationDate(article);
+      if (!date) return false;
+      const time = Date.parse(date);
+      return time >= now.getTime() - NEWS_WINDOW && time <= now.getTime();
+    })
+    .sort((a, b) =>
+      (newsPublicationDate(b) || "").localeCompare(newsPublicationDate(a) || "")
+    )
+    .slice(0, 1000);
+
+  return sitemapXml(
+    recent.map(
+      article => `  <url>
+    <loc>${escapeXml(newsUrl(article))}</loc>
+    <news:news>
+      <news:publication><news:name>${NEWS_NAME}</news:name><news:language>en</news:language></news:publication>
+      <news:publication_date>${newsPublicationDate(article)}</news:publication_date>
+      <news:title>${escapeXml(article.title)}</news:title>
+    </news:news>
+  </url>`
+    ),
+    true
   );
 }
 
 export function registerSeoRoutes(app: Express) {
-  app.get("/robots.txt", (_req, res) => {
+  app.get("/robots.txt", (req, res) => {
+    const newsHost = isNewsHost(req.hostname);
+    const origin = newsHost ? NEWS_ORIGIN : ENV.siteUrl;
     res
       .type("text/plain")
       .send(
@@ -357,62 +638,61 @@ export function registerSeoRoutes(app: Express) {
           "Disallow: /articles/new",
           "Disallow: /articles/*/edit",
           "",
-          `Sitemap: ${ENV.siteUrl}/sitemap.xml`,
-          `Host: ${new URL(ENV.siteUrl).host}`,
+          `Sitemap: ${origin}/sitemap.xml`,
+          ...(newsHost ? [`Sitemap: ${NEWS_ORIGIN}/news-sitemap.xml`] : []),
           "",
         ].join("\n")
       );
   });
 
-  app.get("/sitemap.xml", async (_req, res) => {
-    const articles = await getArticles(1000);
-    const newsArticles = await getNewsArticles({ limit: 1000 });
-    const staticPages = [
-      { path: "/", priority: "1.0", changefreq: "daily" },
-      { path: "/articles", priority: "0.9", changefreq: "daily" },
-      { path: "/resources", priority: "0.7", changefreq: "weekly" },
-      { path: "/about", priority: "0.5", changefreq: "monthly" },
-      { path: "/contact", priority: "0.4", changefreq: "monthly" },
-    ];
+  app.get("/sitemap.xml", async (req, res, next) => {
+    try {
+      const newsHost = isNewsHost(req.hostname);
+      if (newsHost) {
+        const newsArticles = await getNewsSitemapEntries();
+        const entries = [
+          sitemapEntry(NEWS_ORIGIN + "/"),
+          ...NEWS_CATEGORIES.map(category =>
+            sitemapEntry(NEWS_ORIGIN + "/" + NEWS_CATEGORY_SLUGS[category])
+          ),
+          ...newsArticles.map(article =>
+            sitemapEntry(newsUrl(article), newsModifiedDate(article))
+          ),
+        ];
+        res.type("application/xml").send(sitemapXml(entries));
+      } else {
+        const articles = await getArticles(1000);
+        const entries = [
+          ...["/", "/articles", "/resources", "/about", "/contact"].map(path =>
+            sitemapEntry(canonicalForPath(path))
+          ),
+          ...articles.map(article =>
+            sitemapEntry(
+              canonicalForPath(`/articles/${article.id}`),
+              toIsoDate(article.updatedAt ?? article.createdAt)
+            )
+          ),
+        ];
+        res.type("application/xml").send(sitemapXml(entries));
+      }
+    } catch (error) {
+      next(error);
+    }
+  });
 
-    const staticEntries = staticPages
-      .map(
-        page => `  <url>
-    <loc>${escapeXml(canonicalForPath(page.path))}</loc>
-    <changefreq>${page.changefreq}</changefreq>
-    <priority>${page.priority}</priority>
-  </url>`
-      )
-      .join("\n");
-
-    const articleEntries = articles
-      .map(article => {
-        const lastmod =
-          toIsoDate(article.updatedAt) ?? toIsoDate(article.createdAt);
-        return `  <url>
-    <loc>${escapeXml(canonicalForPath(`/articles/${article.id}`))}</loc>${lastmod ? `\n    <lastmod>${lastmod}</lastmod>` : ""}
-    <changefreq>monthly</changefreq>
-    <priority>0.8</priority>
-  </url>`;
-      })
-      .join("\n");
-
-    const newsArticleEntries = newsArticles
-      .map(article => {
-        const lastmod =
-          toIsoDate(article.updatedAt) ?? toIsoDate(article.createdAt);
-        return `  <url>
-    <loc>${escapeXml(canonicalForPath(createNewsArticlePath(article)))}</loc>${lastmod ? `\n    <lastmod>${lastmod}</lastmod>` : ""}
-    <changefreq>monthly</changefreq>
-    <priority>0.8</priority>
-  </url>`;
-      })
-      .join("\n");
-
-    res.type("application/xml").send(`<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${[staticEntries, articleEntries, newsArticleEntries].filter(Boolean).join("\n")}
-</urlset>
-`);
+  app.get("/news-sitemap.xml", async (_req, res, next) => {
+    try {
+      const now = new Date();
+      const articles = await getNewsSitemapEntries({
+        since: new Date(now.getTime() - NEWS_WINDOW),
+        until: now,
+      });
+      res
+        .set("Cache-Control", "public, max-age=60")
+        .type("application/xml")
+        .send(buildNewsSitemap(articles, now));
+    } catch (error) {
+      next(error);
+    }
   });
 }

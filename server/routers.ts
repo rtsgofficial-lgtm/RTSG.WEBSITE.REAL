@@ -1,3 +1,4 @@
+import { publicNewsArticle } from "./_core/newsHtml";
 import { createArchiveRouter } from "./archive/router";
 import { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
 import {
@@ -401,6 +402,9 @@ function createNewsArticleUrl(
   const origin = getRequestOrigin(req).replace(/\/+$/, "");
   const host = req.hostname.toLowerCase();
   const slug = createArticleSlug(title);
+  if (["rtsg.org", "www.rtsg.org", "news.rtsg.org"].includes(host)) {
+    return `https://news.rtsg.org/articles/${articleId}/${slug}`;
+  }
   const path =
     host === "news.rtsg.org"
       ? `/articles/${articleId}/${slug}`
@@ -1453,12 +1457,9 @@ export const appRouter = router({
           validateAdminToken(
             ctx.req.headers["x-admin-token"] as string | undefined
           );
-        return (
-          (await db.getNewsArticleById(
-            input.id,
-            Boolean(input.includeUnpublished && canSeeUnpublished)
-          )) ?? null
-        );
+        const includeUnpublished = Boolean(input.includeUnpublished && canSeeUnpublished);
+        const article = await db.getNewsArticleById(input.id, includeUnpublished);
+        return article ? (includeUnpublished ? article : publicNewsArticle(article)) : null;
       }),
     create: dashboardProcedure
       .input(

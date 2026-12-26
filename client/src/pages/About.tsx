@@ -328,6 +328,25 @@ function imageUrls(values: (string | null | undefined)[]) {
   return Array.from(new Set(values.filter((value): value is string => Boolean(value && /^https:\/\//i.test(value))))).slice(0, 4);
 }
 
+const INTRO_REST = { opacity: 1, y: 0, filter: "blur(0px)" };
+const INTRO_OFFSET = { opacity: 0, y: 18, filter: "blur(5px)" };
+
+// Reveal once, without holding up the rest of the page. On a phone the later
+// paragraphs make their entrance when the reader actually reaches them.
+function introEntrance(index: number, reducedMotion: boolean | null) {
+  return {
+    initial: reducedMotion ? false as const : INTRO_OFFSET,
+    animate: reducedMotion ? INTRO_REST : undefined,
+    whileInView: INTRO_REST,
+    viewport: { once: true, amount: .1 },
+    transition: {
+      duration: reducedMotion ? 0 : .82,
+      delay: reducedMotion ? 0 : Math.min(index * .075, .4),
+      ease: [0.16, 1, 0.3, 1] as const,
+    },
+  };
+}
+
 export default function About() {
   const { data: intro } = trpc.pages.getBySlug.useQuery({ slug: ABOUT_EDITORIAL_SLUG });
   const customIntro = intro?.content != null && intro.content !== ABOUT_INTRO_CONTENT;
@@ -363,17 +382,21 @@ export default function About() {
         <div className="about-intro-wash" aria-hidden="true" />
         <div className="editorial-grain" aria-hidden="true" />
         <div className="about-intro-content">
-          <h1>{intro?.title ?? ABOUT_INTRO_TITLE}</h1>
+          <motion.h1 {...introEntrance(0, reducedMotion)}>{intro?.title ?? ABOUT_INTRO_TITLE}</motion.h1>
           {customIntro ? (
-            <div className="about-custom-intro prose prose-invert max-w-none">
+            <motion.div className="about-custom-intro prose prose-invert max-w-none" {...introEntrance(1, reducedMotion)}>
               <Streamdown>{intro.content ?? ""}</Streamdown>
-            </div>
+            </motion.div>
           ) : (
             <>
-              <p className="about-motto">{ABOUT_INTRO_MOTTO}</p>
-              <p className="about-statement">{ABOUT_INTRO_STATEMENT}</p>
+              <motion.p className="about-motto" {...introEntrance(1, reducedMotion)}>{ABOUT_INTRO_MOTTO}</motion.p>
+              <motion.p className="about-statement" {...introEntrance(2, reducedMotion)}>{ABOUT_INTRO_STATEMENT}</motion.p>
               <div className="about-manifesto">
-                {ABOUT_INTRO_PARAGRAPHS.map(paragraph => <p key={paragraph}>{paragraph}</p>)}
+                {ABOUT_INTRO_PARAGRAPHS.map((paragraph, index) => (
+                  <motion.p key={paragraph} {...introEntrance(index + 3, reducedMotion)}>
+                    {paragraph}
+                  </motion.p>
+                ))}
               </div>
             </>
           )}

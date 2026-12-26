@@ -1,5 +1,5 @@
 import { ABOUT_EDITORIAL_SLUG } from "../shared/aboutIntro";
-import { eq, desc, and, sql, or, like, asc, inArray } from "drizzle-orm";
+import { eq, desc, and, sql, or, like, asc, inArray, gte, lte } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import {
   InsertUser,
@@ -1275,6 +1275,7 @@ export async function getNewsArticles(
       createdAt: newsArticles.createdAt,
       updatedAt: newsArticles.updatedAt,
       editedAt: newsArticles.editedAt,
+      publishedAt: newsArticles.publishedAt,
     })
     .from(newsArticles)
     .$dynamic();
@@ -1282,11 +1283,31 @@ export async function getNewsArticles(
   if (whereClause) query.where(whereClause);
 
   const result = await query
-    .orderBy(desc(newsArticles.isFeatured), desc(newsArticles.createdAt))
+    .orderBy(desc(newsArticles.isFeatured), desc(sql`COALESCE(${newsArticles.publishedAt}, ${newsArticles.createdAt})`))
     .limit(input.limit ?? 50)
     .offset(input.offset ?? 0);
 
   return result.map(hydrateNewsArticle);
+}
+
+// Sitemap queries do not select full article bodies. The special news feed
+// is sorted by original publication time, not by pin/feature status or edits.
+export async function getNewsSitemapEntries(window?: { since: Date; until: Date }) {
+  const db = await getDb();
+  if (!db) return [];
+  const conditions = [eq(newsArticles.status, "published"), eq(newsArticles.isPublished, true)];
+  if (window) conditions.push(gte(newsArticles.publishedAt, window.since), lte(newsArticles.publishedAt, window.until));
+  return db.select({
+    id: newsArticles.id,
+    title: newsArticles.title,
+    createdAt: newsArticles.createdAt,
+    publishedAt: newsArticles.publishedAt,
+    editedAt: newsArticles.editedAt,
+    isPublished: newsArticles.isPublished,
+    status: newsArticles.status,
+  }).from(newsArticles).where(and(...conditions))
+    .orderBy(desc(sql`COALESCE(${newsArticles.publishedAt}, ${newsArticles.createdAt})`), desc(newsArticles.id))
+    .limit(window ? 1000 : 49995);
 }
 
 export async function getFeaturedNewsArticle() {
@@ -1303,7 +1324,7 @@ export async function getFeaturedNewsArticle() {
         eq(newsArticles.status, "published")
       )
     )
-    .orderBy(desc(newsArticles.createdAt))
+    .orderBy(desc(sql`COALESCE(${newsArticles.publishedAt}, ${newsArticles.createdAt})`))
     .limit(1);
 
   return result[0] ? hydrateNewsArticle(result[0]) : undefined;
@@ -1356,6 +1377,7 @@ export async function createNewsArticle(input: {
     ...input,
     tags: serializeNewsTags(input.tags),
     isPublished: input.status === "published" && input.isPublished,
+    publishedAt: input.status === "published" && input.isPublished ? new Date() : null,
   });
   return result[0].insertId;
 }
@@ -1386,6 +1408,9 @@ export async function updateNewsArticle(
       ...input,
       tags: serializeNewsTags(input.tags),
       isPublished: input.status === "published" && input.isPublished,
+      publishedAt: input.status === "published" && input.isPublished
+        ? sql`COALESCE(${newsArticles.publishedAt}, CURRENT_TIMESTAMP)`
+        : sql`${newsArticles.publishedAt}`,
       editedAt: new Date(),
     })
     .where(eq(newsArticles.id, articleId));
@@ -1396,7 +1421,7 @@ export async function publishNewsArticle(articleId: number) {
   if (!db) return;
   await db
     .update(newsArticles)
-    .set({ status: "published", isPublished: true, editedAt: new Date() })
+    .set({ status: "published", isPublished: true, publishedAt: sql`COALESCE(${newsArticles.publishedAt}, CURRENT_TIMESTAMP)` })
     .where(eq(newsArticles.id, articleId));
 }
 

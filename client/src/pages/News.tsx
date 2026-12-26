@@ -40,6 +40,7 @@ type NewsArticleSummary = {
   status: "draft" | "published";
   authorName: string;
   createdAt: string | Date;
+  publishedAt?: string | Date | null;
 };
 
 const NEWS_HERO_VIDEO_SRC = "/media/news-hero-smoke.mov";
@@ -355,7 +356,7 @@ function ArticleMeta({ article }: { article: NewsArticleSummary }) {
   return (
     <div className="flex flex-wrap gap-4 border-t border-[#3b0b16] pt-3 text-xs font-semibold uppercase tracking-[0.1em] text-[#f6f1ea]/50">
       <span>{article.authorName || "RTSG News"}</span>
-      <span>{formatDate(article.createdAt)}</span>
+      <span>{formatDate(article.publishedAt ?? article.createdAt)}</span>
     </div>
   );
 }
@@ -422,7 +423,7 @@ function NewsArticleGrid({
               </div>
             )}
             <div className="mt-4 flex items-center justify-between border-t border-[#3b0b16] pt-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#f6f1ea]/48">
-              <span>{formatDate(article.createdAt)}</span>
+              <span>{formatDate(article.publishedAt ?? article.createdAt)}</span>
             </div>
           </article>
         </Link>

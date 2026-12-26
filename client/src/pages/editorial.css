@@ -346,6 +346,12 @@
 .about-custom-intro { max-width: 750px; margin-top: 1.2rem; color: #d0cbcd; font-size: clamp(1rem, 1.35vw, 1.12rem); line-height: 1.76; }
 .about-custom-intro p { color: inherit; margin-block: 1.2rem; }
 .about-custom-intro strong { color: #fff; }
+/* Custom CMS copy can contain links; never hide or move a focused control. */
+.about-custom-intro:focus-within {
+  opacity: 1 !important;
+  transform: none !important;
+  filter: none !important;
+}
 .story-link {
   display: inline-flex;
   align-items: center;

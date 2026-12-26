@@ -188,6 +188,7 @@ export const newsArticles = mysqlTable("news_articles", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
   editedAt: timestamp("editedAt"),
+  publishedAt: timestamp("publishedAt"),
 });
 
 /**
