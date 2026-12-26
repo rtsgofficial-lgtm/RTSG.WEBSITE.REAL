@@ -1,6 +1,5 @@
 import { Link } from "wouter";
-import { ArrowRight, ArrowDown, Newspaper, Twitter, Youtube, ExternalLink, MessageCircle } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { ArrowDown, Newspaper, Twitter, Youtube, ExternalLink, MessageCircle } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useState, useEffect, useLayoutEffect, useRef, type MouseEvent, type PointerEvent } from "react";
 import { trpc } from "@/lib/trpc";
@@ -151,70 +150,52 @@ export default function Home() {
   return (
     <div className="home-editorial min-h-[80vh] flex flex-col">
       {/* Hero Section */}
-      <section
-        className="home-hero flex-1 flex items-center justify-center py-20 relative overflow-hidden"
+      <div
+        className="home-lander"
         data-hero-revealed={heroRevealed}
         onFocusCapture={() => setHeroRevealed(true)}
       >
-        {/* Show the raw video first; grade it as the hero typography appears. */}
-        <div className="home-hero-backdrop" aria-hidden="true">
-          <video
-            autoPlay
-            loop
-            muted
-            playsInline
-            preload="auto"
-            ref={heroVideoRef}
-            className="home-hero-video"
-            aria-hidden="true"
-          >
-            <source src="https://rs.rtsg.org/rtsg.orgwebbackground2_ac59f027.mp4.mp4" type="video/mp4" />
-          </video>
-        </div>
-        <div className="home-hero-shade" aria-hidden="true" />
+        <section className="home-hero flex items-center justify-center py-20 relative overflow-hidden">
+          {/* Show the raw video first; grade it as the hero typography appears. */}
+          <div className="home-hero-backdrop" aria-hidden="true">
+            <video
+              autoPlay
+              loop
+              muted
+              playsInline
+              preload="auto"
+              ref={heroVideoRef}
+              className="home-hero-video"
+              aria-hidden="true"
+            >
+              <source src="https://rs.rtsg.org/rtsg.orgwebbackground2_ac59f027.mp4.mp4" type="video/mp4" />
+            </video>
+          </div>
+          <div className="home-hero-shade" aria-hidden="true" />
 
-        {/* Hero content — above all overlays */}
-        <div className="container home-hero-content text-center max-w-3xl mx-auto" style={{ position: "relative", zIndex: 2 }}>
-          {/* Decorative glow */}
-          <div className="home-hero-glow absolute top-1/4 left-1/2 -translate-x-1/2 w-[600px] h-[400px] bg-primary/5 rounded-full blur-[120px] pointer-events-none" />
+          {/* Hero content — above all overlays */}
+          <div className="container home-hero-content text-center mx-auto" style={{ position: "relative", zIndex: 2 }}>
+            {/* Decorative glow */}
+            <div className="home-hero-glow absolute top-1/4 left-1/2 -translate-x-1/2 w-[600px] h-[400px] bg-primary/5 rounded-full blur-[120px] pointer-events-none" />
 
-          <div className="relative">
-            <div data-hero-enter="name" className="home-hero-name inline-flex items-center gap-2 px-4 py-1.5 rounded-full glass-red text-xs font-medium mb-8">
-              Research and Technical Studies Group
-            </div>
+            <div className="relative">
+              <h1 data-hero-enter="title" className="home-hero-title">
+                RTSG
+              </h1>
 
-            <h1 data-hero-enter="title" className="home-hero-title text-5xl sm:text-6xl lg:text-7xl font-bold tracking-tight leading-[1.1] mb-6">
-              <span className="text-foreground">RTSG</span>
-            </h1>
-
-           <p data-hero-enter="motto" className="home-hero-motto text-lg text-white/90 max-w-xl mx-auto mb-10 leading-relaxed">
-              Primus Inter Pares
-            </p>
-
-            <div className="home-hero-actions flex flex-col items-center justify-center gap-4">
-              <div data-hero-enter="actions" className="home-primary-actions flex flex-wrap items-center justify-center gap-4">
-                <Button asChild className="rounded-xl px-6 py-5 text-sm font-medium bg-primary hover:bg-primary/90 text-primary-foreground gap-2 transition-transform duration-150 active:scale-[0.97]">
-                  <Link href="/articles">Browse Articles <ArrowRight className="w-4 h-4" /></Link>
-                </Button>
-                <Button asChild
-                    variant="outline"
-                    className="rounded-xl px-6 py-5 text-sm font-medium border-white/10 hover:bg-white/5 text-foreground transition-transform duration-150 active:scale-[0.97]"
-                  >
-                  <Link href="/about">Learn More</Link>
-                </Button>
-              </div>
-
-              <Button asChild
-                  variant="outline"
-                  className="rounded-xl px-6 py-5 text-sm font-medium border-primary/30 bg-primary/10 hover:bg-primary/20 text-foreground transition-transform duration-150 active:scale-[0.97]"
-                >
-                <Link href="/donate" data-hero-enter="support">Support Us</Link>
-              </Button>
+              <p data-hero-enter="motto" className="home-hero-motto">
+                Primus Inter Pares
+              </p>
             </div>
           </div>
-        </div>
-        <a href="#home-media" onClick={scrollToMedia} data-hero-enter="cue" className="home-scroll-cue" aria-label="Explore RTSG media"><ArrowDown size={18} /></a>
-      </section>
+          <a href="#home-media" onClick={scrollToMedia} data-hero-enter="cue" className="home-scroll-cue" aria-label="Explore RTSG media"><ArrowDown size={18} /></a>
+        </section>
+        <nav className="home-hero-actions" aria-label="Explore RTSG">
+          <Link href="/articles" className="home-hero-action home-hero-action--primary"><span data-hero-enter="action">Browse Articles</span></Link>
+          <Link href="/about" className="home-hero-action"><span data-hero-enter="action">Learn More</span></Link>
+          <Link href="/donate" className="home-hero-action"><span data-hero-enter="action">Support Us</span></Link>
+        </nav>
+      </div>
 
       <div id="home-media" ref={homeMediaRef} tabIndex={-1} className="home-lower-ambient">
         {showLowerVideo && <video
