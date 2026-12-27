@@ -41,6 +41,7 @@ export async function setupVite(app: Express, server: Server) {
       );
       const rendered = await renderSeoPage(template, url, req);
       const page = await vite.transformIndexHtml(url, rendered.html);
+      if (rendered.status === 503) res.set("Retry-After", "3600");
       res.status(rendered.status).set({ "Content-Type": "text/html" }).end(page);
     } catch (e) {
       vite.ssrFixStacktrace(e as Error);
@@ -82,6 +83,7 @@ export function serveStatic(app: Express) {
         "utf-8"
       );
       const page = await renderSeoPage(template, req.originalUrl, req);
+      if (page.status === 503) res.set("Retry-After", "3600");
       res.status(page.status).set({ "Content-Type": "text/html" }).end(page.html);
     } catch (error) {
       next(error);

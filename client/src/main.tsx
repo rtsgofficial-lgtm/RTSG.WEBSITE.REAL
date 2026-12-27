@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { httpBatchLink, TRPCClientError } from "@trpc/client";
 import { getQueryKey } from "@trpc/react-query";
 import type { NewsCategory } from "@shared/newsCategories";
+import { ABOUT_EDITORIAL_SLUG } from "@shared/aboutIntro";
 import { createRoot } from "react-dom/client";
 import superjson from "superjson";
 import App from "./App";
@@ -12,6 +13,33 @@ import "./index.css";
 import "./pages/editorial.css";
 
 const queryClient = new QueryClient();
+
+const seed = (key: readonly unknown[], value: unknown) => {
+  queryClient.setQueryDefaults(key, { staleTime: 60_000 });
+  queryClient.setQueryData(key, value);
+};
+
+// Initial HTML for public editorial pages includes the same maintenance
+// setting and About copy used by React; no anonymous auth data is seeded.
+const publicBootstrap = document.getElementById("rtsg-public-bootstrap");
+if (publicBootstrap?.textContent) {
+  try {
+    const data = superjson.parse<{
+      constructionMode: boolean;
+      aboutIntro?: { title: string; content: string | null } | null;
+    }>(publicBootstrap.textContent);
+    if (typeof data.constructionMode === "boolean") {
+      seed(getQueryKey(trpc.settings.getConstructionMode, undefined, "query"), {
+        isUnderConstruction: data.constructionMode,
+      });
+    }
+    if (data.aboutIntro !== undefined) {
+      seed(getQueryKey(trpc.pages.getBySlug, { slug: ABOUT_EDITORIAL_SLUG }, "query"), data.aboutIntro);
+    }
+  } catch (error) {
+    console.warn("Unable to read initial public content", error);
+  }
+}
 
 // A public news response includes exactly the data needed to render it again
 // after React takes over. This also works when crawlers cannot fetch /api/.
@@ -27,10 +55,6 @@ if (bootstrap?.textContent) {
       };
   try {
     const data = superjson.parse<NewsBootstrap>(bootstrap.textContent);
-    const seed = (key: readonly unknown[], value: unknown) => {
-      queryClient.setQueryDefaults(key, { staleTime: 60_000 });
-      queryClient.setQueryData(key, value);
-    };
     if (data.kind === "article") {
       seed(
         getQueryKey(trpc.news.getById, { id: data.id }, "query"),

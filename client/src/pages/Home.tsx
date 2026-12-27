@@ -5,14 +5,15 @@ import { useState, useEffect, useLayoutEffect, useRef, type MouseEvent, type Poi
 import { trpc } from "@/lib/trpc";
 import { scheduleHeroIntro } from "@/lib/heroIntro";
 import { observeHomeCardReveals } from "@/lib/homeCardReveal";
+import { HOME_PLATFORM_COPY, HOME_DISCORD_COPY, RTSG_SOCIALS } from "@shared/siteIdentity";
 
 
 export default function Home() {
 
   const YOUTUBE_FALLBACK_IMAGE = "https://rs.rtsg.org/RTSG%20Black%20And%20White%20Grain%20ith%20colored%20logo.png";
   const LOWER_BACKGROUND_VIDEO = "https://rs.rtsg.org/subtle-white-abstract-fluid-motion-background-2026-01-28-05-08-21-utc.mov";
-  const SUBSTACK_URL = "https://www.media.rtsg.org";
-  const DISCORD_INVITE_URL = "https://discord.gg/qhaW8GSCcA";
+  const SUBSTACK_URL = RTSG_SOCIALS.substack;
+  const DISCORD_INVITE_URL = RTSG_SOCIALS.discord;
   const DISCORD_SHAPE_IMAGE = "https://rs.rtsg.org/24.png";
   const heroVideoRef = useRef<HTMLVideoElement>(null);
   const homeMediaRef = useRef<HTMLDivElement>(null);
@@ -223,31 +224,31 @@ export default function Home() {
                   </div>
                   <h3 className="text-lg font-semibold text-foreground mb-2">Substack</h3>
                   <p className="text-sm text-muted-foreground leading-relaxed">
-                    Read RTSG essays, articles, and longer-form writing on the frontier of human thought.
+                    {HOME_PLATFORM_COPY[0].description}
                   </p>
                 </div>
               </a>
 
-              <a data-home-reveal="platform" href="https://youtube.com/@RTSG_Main" target="_blank" rel="noopener noreferrer" aria-label="Open RTSG YouTube channel">
+              <a data-home-reveal="platform" href={RTSG_SOCIALS.youtube} target="_blank" rel="noopener noreferrer" aria-label="Open RTSG YouTube channel">
                 <div className="editorial-glass home-platform-card glass-hover rounded-2xl p-6 cursor-pointer hover:bg-white/10 transition-colors">
                   <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center mb-4">
                     <Youtube className="w-5 h-5 text-primary" />
                   </div>
                   <h3 className="text-lg font-semibold text-foreground mb-2">YouTube</h3>
                   <p className="text-sm text-muted-foreground leading-relaxed">
-                    Watch RTSG videos, analysis, and visual explorations of emerging ideas and theories.
+                    {HOME_PLATFORM_COPY[1].description}
                   </p>
                 </div>
               </a>
 
-              <a data-home-reveal="platform" href="https://x.com/RTSG_Main" target="_blank" rel="noopener noreferrer" aria-label="Open RTSG on X">
+              <a data-home-reveal="platform" href={RTSG_SOCIALS.twitter} target="_blank" rel="noopener noreferrer" aria-label="Open RTSG on X">
                 <div className="editorial-glass home-platform-card glass-hover rounded-2xl p-6 cursor-pointer hover:bg-white/10 transition-colors">
                   <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center mb-4">
                     <Twitter className="w-5 h-5 text-primary" />
                   </div>
                   <h3 className="text-lg font-semibold text-foreground mb-2">X / Twitter</h3>
                   <p className="text-sm text-muted-foreground leading-relaxed">
-                    Follow RTSG for updates, discourse, and short-form thoughts from the wider project.
+                    {HOME_PLATFORM_COPY[2].description}
                   </p>
                 </div>
               </a>
@@ -360,7 +361,7 @@ export default function Home() {
                   </div>
                 </div>
                 <a
-                  href="https://youtube.com/@RTSG_Main"
+                  href={RTSG_SOCIALS.youtube}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="glitch-hover flex items-center gap-1.5 text-xs text-primary hover:underline"
@@ -474,7 +475,7 @@ export default function Home() {
                       Join our Discord
                     </h2>
                     <p className="mt-4 max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">
-                      Join the RTSG community on Discord for updates, discussion, article drops, and debates.
+                      {HOME_DISCORD_COPY}
                     </p>
                   </div>
                   <div className="home-discord-cta" aria-hidden="true">

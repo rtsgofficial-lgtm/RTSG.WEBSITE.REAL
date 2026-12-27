@@ -222,6 +222,14 @@ function AppRouter() {
     return <PublicRouter />;
   }
 
+  // Home and About are public when construction mode is off. Authentication
+  // should never hold their content behind a spinner (including for crawlers).
+  // When construction mode is on, the existing admin-only gate still applies.
+  if (!settingsLoading && !isUnderConstruction && !newsSubdomain &&
+      (newsPath === "/" || newsPath === "/about")) {
+    return <PublicRouter />;
+  }
+
   if (loading) {
     return (
       <div className="min-h-[80vh] flex items-center justify-center">

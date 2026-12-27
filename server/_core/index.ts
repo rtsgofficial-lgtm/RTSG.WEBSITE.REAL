@@ -50,6 +50,12 @@ async function startServer() {
   // tRPC API
   app.use(
     "/api/trpc",
+    // Let crawlers fetch public rendering data, without indexing raw JSON as
+    // a search result. Authentication/authorization remain unchanged.
+    (_req, res, next) => {
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
+      next();
+    },
     createExpressMiddleware({
       router: appRouter,
       createContext,

@@ -6,6 +6,9 @@ import {
   getFeaturedNewsArticle,
   getNewsSitemapEntries,
   getNewsArticles,
+  getPageBySlug,
+  getPdfResources,
+  isUnderConstruction,
 } from "../db";
 import { ENV } from "./env";
 import { createNewsArticlePath } from "@shared/newsSlugs";
@@ -18,7 +21,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import superjson from "superjson";
 import NewsArticleView from "../../client/src/components/NewsArticleView";
-import { publicNewsArticle, safeNewsUrl } from "./newsHtml";
+import { publicNewsArticle, safeNewsUrl, sanitizeNewsHtml } from "./newsHtml";
+import { ABOUT_EDITORIAL_SLUG, ABOUT_INTRO_TITLE } from "@shared/aboutIntro";
+import { RTSG_DESCRIPTION, RTSG_TITLE, RTSG_SOCIALS } from "@shared/siteIdentity";
+import { aboutHtml, homeHtml, communityArticlesHtml, resourcesHtml, libraryHtml, publicPageHtml, link } from "./siteHtml";
 
 const SITE_NAME = "RTSG";
 const NEWS_NAME = "RTSG News";
@@ -28,9 +34,9 @@ const NEWS_DESCRIPTION =
 const NEWS_WINDOW = 48 * 60 * 60 * 1000;
 const publisherFooter =
   '<footer aria-label="Publisher information"><nav><a href="https://rtsg.org/about">About RTSG</a> · <a href="https://rtsg.org/contact">Contact</a></nav></footer>';
-const DEFAULT_TITLE = "RTSG";
-const DEFAULT_DESCRIPTION =
-  "RTSG is the preeminent thought-leader of the internet.";
+const DEFAULT_TITLE = RTSG_TITLE;
+const DEFAULT_DESCRIPTION = RTSG_DESCRIPTION;
+const INDEX_ROBOTS = "index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1";
 const DEFAULT_IMAGE = "https://rs.rtsg.org/RTSG%20Logo.png";
 
 type PageMeta = {
@@ -48,6 +54,7 @@ type PageMeta = {
   jsonLd?: Record<string, unknown>;
   body?: string;
   bootstrap?: Record<string, unknown>;
+  publicBootstrap?: Record<string, unknown>;
   status?: number;
 };
 
@@ -118,6 +125,53 @@ function canonicalForPath(pathname: string, origin = ENV.siteUrl) {
   return absoluteUrl(normalizedPath, origin);
 }
 
+function organizationId() {
+  return canonicalForPath("/") + "#organization";
+}
+
+function organizationSchema() {
+  return {
+    "@type": "Organization",
+    "@id": organizationId(),
+    name: SITE_NAME,
+    url: canonicalForPath("/"),
+    description: DEFAULT_DESCRIPTION,
+    logo: { "@type": "ImageObject", url: DEFAULT_IMAGE },
+    sameAs: [RTSG_SOCIALS.youtube, RTSG_SOCIALS.substack, RTSG_SOCIALS.twitter, RTSG_SOCIALS.patreon],
+  };
+}
+
+function newsOrganizationSchema() {
+  return {
+    "@type": "NewsMediaOrganization",
+    "@id": NEWS_ORIGIN + "/#organization",
+    name: NEWS_NAME,
+    url: NEWS_ORIGIN + "/",
+    logo: { "@type": "ImageObject", url: DEFAULT_IMAGE },
+    sameAs: ["https://x.com/RTSG_News"],
+    parentOrganization: { "@id": organizationId() },
+  };
+}
+
+function homeStructuredData() {
+  const url = canonicalForPath("/");
+  return {
+    "@context": "https://schema.org",
+    "@graph": [
+      organizationSchema(),
+      {
+        "@type": "WebSite",
+        "@id": url + "#website",
+        url,
+        name: SITE_NAME,
+        description: DEFAULT_DESCRIPTION,
+        inLanguage: "en",
+        publisher: { "@id": organizationId() },
+      },
+    ],
+  };
+}
+
 function toIsoDate(value: Date | string | null | undefined) {
   if (!value) return undefined;
   const date = value instanceof Date ? value : new Date(value);
@@ -143,6 +197,7 @@ async function getArticlePageMeta(pathname: string): Promise<PageMeta | null> {
       imageAlt: SITE_NAME,
       type: "website",
       robots: "noindex, nofollow",
+      status: 404,
     };
   }
 
@@ -167,6 +222,20 @@ async function getArticlePageMeta(pathname: string): Promise<PageMeta | null> {
     publishedTime: article.createdAt,
     modifiedTime: article.editedAt ?? article.updatedAt,
     author: article.authorName,
+    body: publicPageHtml(`<p>${link("Back to Articles", "/articles")}</p><article><h1>${escapeHtml(article.title)}</h1><p>${escapeHtml(article.authorName || "Anonymous")}</p>${sanitizeNewsHtml(article.content)}</article>`),
+    jsonLd: {
+      "@context": "https://schema.org",
+      "@type": "Article",
+      headline: article.title,
+      description,
+      url: canonicalUrl,
+      mainEntityOfPage: canonicalUrl,
+      datePublished: toIsoDate(article.createdAt),
+      dateModified: toIsoDate(article.editedAt ?? article.updatedAt),
+      ...(safeNewsUrl(article.coverImageUrl, true) && { image: absoluteUrl(article.coverImageUrl!) }),
+      author: { "@type": "Person", name: article.authorName || "Anonymous" },
+      publisher: { "@id": organizationId(), name: SITE_NAME, "@type": "Organization" },
+    },
   };
 }
 
@@ -231,12 +300,7 @@ function articleStructuredData(
       name,
       ...(authorUrl && { url: absoluteUrl(authorUrl, NEWS_ORIGIN) }),
     },
-    publisher: {
-      "@type": "Organization",
-      name: NEWS_NAME,
-      url: NEWS_ORIGIN + "/",
-      logo: { "@type": "ImageObject", url: DEFAULT_IMAGE },
-    },
+    publisher: newsOrganizationSchema(),
   };
 }
 
@@ -399,43 +463,45 @@ async function getNewsListingMeta(
       name: NEWS_NAME,
       url: NEWS_ORIGIN + "/",
       inLanguage: "en",
-      publisher: {
-        "@type": "Organization",
-        name: NEWS_NAME,
-        url: NEWS_ORIGIN + "/",
-      },
+      publisher: newsOrganizationSchema(),
     };
   return meta;
+}
+
+// The construction router intentionally gates these pages for non-admin visitors.
+// Never emit their HTML content during maintenance, even for crawler requests.
+function gatedByConstruction(path: string) {
+  return path === "/" || path === "/about" || path === "/contact" ||
+    path === "/articles" || /^\/articles\/\d+(?:\/[^/]+)?$/.test(path);
 }
 
 async function getPageMeta(
   pathname: string,
   options: { hostname?: string; origin?: string } = {}
 ): Promise<PageMeta> {
+  pathname = pathname.replace(/\/+$/, "") || "/";
   const subdomain = isNewsHost(options.hostname ?? "");
   const newsArticleMeta = await getNewsArticlePageMeta(pathname, {
     subdomain,
-    origin: options.origin,
+    origin: subdomain ? NEWS_ORIGIN : ENV.siteUrl,
   });
   if (newsArticleMeta) return newsArticleMeta;
   const newsListingMeta = await getNewsListingMeta(pathname, subdomain);
   if (newsListingMeta) return newsListingMeta;
 
-  if (!subdomain) {
-    const articleMeta = await getArticlePageMeta(pathname);
-    if (articleMeta) return articleMeta;
-  }
-
+  // Both www and alternate deployment hostnames point to the public canonical.
   const baseMeta: PageMeta = {
-    title: DEFAULT_TITLE,
-    description: DEFAULT_DESCRIPTION,
-    canonicalUrl: canonicalForPath(pathname, options.origin),
+    title: subdomain ? NEWS_NAME : DEFAULT_TITLE,
+    description: subdomain ? NEWS_DESCRIPTION : DEFAULT_DESCRIPTION,
+    canonicalUrl: canonicalForPath(pathname, subdomain ? NEWS_ORIGIN : ENV.siteUrl),
     imageUrl: DEFAULT_IMAGE,
     imageAlt: SITE_NAME,
     type: "website",
-    robots:
-      "index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1",
+    robots: INDEX_ROBOTS,
   };
+  const privatePath = /^\/(?:admin|login|forgot-password|reset-password|profile|users|404)(?:\/|$)/.test(pathname)
+    || /^\/articles\/(?:new|\d+\/edit)$/.test(pathname)
+    || pathname === "/resources/pdf" || /^\/donate\/(?:success|cancel)$/.test(pathname);
 
   if (pathname === "/archive" || pathname.startsWith("/archive/")) {
     return {
@@ -445,49 +511,96 @@ async function getPageMeta(
       robots: "noindex, nofollow, noarchive",
     };
   }
+  if (privatePath) return { ...baseMeta, robots: "noindex, nofollow" };
+  if (subdomain) return { ...baseMeta, status: 404, robots: "noindex, nofollow", title: "Page not found | RTSG News" };
 
+  if (gatedByConstruction(pathname) && await isUnderConstruction()) {
+    return {
+      ...baseMeta,
+      title: "Under Construction | RTSG",
+      description: "RTSG will be available soon. Check back later.",
+      status: 503,
+      body: publicPageHtml("<h1>Under Construction</h1><p>We're building something great. RTSG will be available soon. Check back later.</p>"),
+      publicBootstrap: { constructionMode: true },
+    };
+  }
+
+  if (pathname === "/") {
+    return {
+      ...baseMeta,
+      body: homeHtml(),
+      jsonLd: homeStructuredData(),
+      publicBootstrap: { constructionMode: false },
+    };
+  }
+  if (pathname === "/about") {
+    const intro = await getPageBySlug(ABOUT_EDITORIAL_SLUG);
+    const title = intro?.title ?? ABOUT_INTRO_TITLE;
+    return {
+      ...baseMeta,
+      title: title === ABOUT_INTRO_TITLE ? "About RTSG | Independent Media Collective" : `${title} | RTSG`,
+      description: DEFAULT_DESCRIPTION,
+      body: aboutHtml(intro),
+      publicBootstrap: { constructionMode: false, aboutIntro: intro ? { title: intro.title, content: intro.content } : null },
+      jsonLd: {
+        "@context": "https://schema.org",
+        "@type": "AboutPage",
+        name: title,
+        url: baseMeta.canonicalUrl,
+        description: DEFAULT_DESCRIPTION,
+        inLanguage: "en",
+        mainEntity: organizationSchema(),
+        isPartOf: { "@id": canonicalForPath("/") + "#website" },
+      },
+    };
+  }
   if (pathname === "/articles") {
+    const articles = await getArticles(50);
     return {
       ...baseMeta,
       title: "Articles | RTSG",
       description: "Read the latest RTSG essays, articles, and discussions.",
+      body: communityArticlesHtml(articles),
+      publicBootstrap: { constructionMode: false },
     };
   }
+  const articleMeta = await getArticlePageMeta(pathname);
+  if (articleMeta) return { ...articleMeta, publicBootstrap: { constructionMode: false } };
 
   if (pathname === "/resources") {
+    const [page, pdfs] = await Promise.all([getPageBySlug("resources"), getPdfResources()]);
     return {
       ...baseMeta,
       title: "Resources | RTSG",
-      description:
-        "Browse RTSG sources, research materials, and reference documents.",
+      description: "Browse RTSG sources, research materials, and reference documents.",
+      body: resourcesHtml(page?.content || "", pdfs),
     };
   }
-
   if (pathname === "/library") {
     return {
       ...baseMeta,
       title: "Books | RTSG",
       description: "A collection of tomes by RTSG.",
+      body: libraryHtml(),
     };
   }
-
-  if (pathname === "/about") {
-    return {
-      ...baseMeta,
-      title: "About | RTSG",
-      description: "Learn more about RTSG and its work.",
-    };
-  }
-
   if (pathname === "/contact") {
     return {
       ...baseMeta,
       title: "Contact | RTSG",
-      description: "Contact RTSG.",
+      description: "Contact the RTSG independent media collective.",
+      body: publicPageHtml("<h1>Contact Us</h1><p>Have a question or feedback? Send us a message and we'll respond as soon as possible.</p>"),
+      publicBootstrap: { constructionMode: false },
     };
   }
-
-  return baseMeta;
+  // Other known public interactive routes keep their existing React experiences.
+  const otherPageTitles: Record<string, string> = {
+    "/shop": "Shop", "/donate": "Support RTSG", "/globe": "World",
+    "/minecraft": "Minecraft", "/rules": "Community Rules",
+  };
+  const otherTitle = otherPageTitles[pathname] || (/^\/shop\/[^/]+$/.test(pathname) ? "Shop" : undefined);
+  if (otherTitle) return { ...baseMeta, title: `${otherTitle} | RTSG` };
+  return { ...baseMeta, title: "Page not found | RTSG", status: 404, robots: "noindex, nofollow" };
 }
 
 function buildMetaTags(meta: PageMeta) {
@@ -569,6 +682,12 @@ export async function renderSeoPage(
         `<script type="application/json" id="rtsg-news-bootstrap">${jsonForHtml(superjson.serialize(meta.bootstrap))}</script>\n</head>`
     );
   }
+  if (meta.publicBootstrap) {
+    page = page.replace(
+      "</head>",
+      () => `<script type="application/json" id="rtsg-public-bootstrap">${jsonForHtml(superjson.serialize(meta.publicBootstrap))}</script>\n</head>`
+    );
+  }
   return { html: page, status: meta.status ?? 200 };
 }
 
@@ -639,9 +758,15 @@ export function registerSeoRoutes(app: Express) {
           "User-agent: *",
           "Allow: /",
           "Disallow: /api/",
+          // Public React queries use a batched tRPC URL. Google must be able
+          // to render real content; all private procedures still require auth.
+          "Allow: /api/trpc/",
           "Disallow: /admin",
           "Disallow: /archive",
           "Disallow: /login",
+          "Disallow: /forgot-password",
+          "Disallow: /reset-password",
+          "Disallow: /resources/pdf",
           "Disallow: /profile",
           "Disallow: /articles/new",
           "Disallow: /articles/*/edit",
@@ -669,9 +794,11 @@ export function registerSeoRoutes(app: Express) {
         ];
         res.type("application/xml").send(sitemapXml(entries));
       } else {
-        const articles = await getArticles(1000);
+        const maintenance = await isUnderConstruction();
+        const articles = maintenance ? [] : await getArticles(1000);
+        const publicPaths = maintenance ? ["/resources", "/library"] : ["/", "/articles", "/resources", "/library", "/about", "/contact"];
         const entries = [
-          ...["/", "/articles", "/resources", "/library", "/about", "/contact"].map(path =>
+          ...publicPaths.map(path =>
             sitemapEntry(canonicalForPath(path))
           ),
           ...articles.map(article =>

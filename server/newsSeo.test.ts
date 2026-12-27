@@ -15,6 +15,9 @@ const db = vi.hoisted(() => ({
   getNewsArticles: vi.fn(),
   getFeaturedNewsArticle: vi.fn(),
   getNewsSitemapEntries: vi.fn(),
+  isUnderConstruction: vi.fn(),
+  getPageBySlug: vi.fn(),
+  getPdfResources: vi.fn(),
 }));
 vi.mock("./db", () => db);
 
@@ -70,6 +73,9 @@ beforeEach(() => {
   db.getFeaturedNewsArticle.mockResolvedValue(article);
   db.getNewsSitemapEntries.mockResolvedValue([article]);
   db.getArticles.mockResolvedValue([]);
+  db.isUnderConstruction.mockResolvedValue(false);
+  db.getPageBySlug.mockResolvedValue(undefined);
+  db.getPdfResources.mockResolvedValue([]);
 });
 
 describe("RTSG News SEO", () => {
@@ -93,7 +99,7 @@ describe("RTSG News SEO", () => {
       datePublished: article.publishedAt.toISOString(),
       dateModified: article.editedAt.toISOString(),
       author: { "@type": "Organization", name: "RTSG News" },
-      publisher: { name: "RTSG News" },
+      publisher: { name: "RTSG News", "@type": "NewsMediaOrganization", parentOrganization: { "@id": "https://rtsg.org/#organization" } },
       image: ["https://rs.rtsg.org/cover.jpg"],
     });
   });
@@ -181,6 +187,8 @@ describe("RTSG News SEO", () => {
     expect(res.send).toHaveBeenLastCalledWith(
       expect.stringContaining("Sitemap: https://news.rtsg.org/news-sitemap.xml")
     );
+    expect(res.send.mock.lastCall![0]).toContain("Allow: /api/trpc/");
+    expect(res.send.mock.lastCall![0]).toContain("Disallow: /archive");
     await routes.get("/sitemap.xml")!(req(), res, next);
     expect(res.send).toHaveBeenLastCalledWith(
       expect.stringContaining(
