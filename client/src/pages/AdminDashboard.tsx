@@ -37,6 +37,10 @@ import {
   RefreshCw,
   Power,
   Ban,
+  Search,
+  ChevronDown,
+  Plus,
+  ArrowLeft,
 } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import { useLocation } from "wouter";
@@ -48,6 +52,8 @@ import {
 } from "@shared/newsCategories";
 import RichTextEditor from "@/components/RichTextEditor";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import "./adminDashboard.css";
 
 type Tab =
   | "users"
@@ -161,96 +167,112 @@ export default function AdminDashboard() {
     );
   }
 
-  const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
-    { id: "users", label: "Users", icon: <Users className="w-4 h-4" /> },
-    { id: "pages", label: "Pages", icon: <FileText className="w-4 h-4" /> },
-    { id: "messages", label: "Messages", icon: <Mail className="w-4 h-4" /> },
-    {
-      id: "articles",
-      label: "Articles",
-      icon: <PenLine className="w-4 h-4" />,
-    },
-    { id: "news", label: "News", icon: <Star className="w-4 h-4" /> },
-    { id: "shop", label: "Shop", icon: <ShoppingBag className="w-4 h-4" /> },
-    { id: "world", label: "World", icon: <Globe2 className="w-4 h-4" /> },
-    {
-      id: "automation",
-      label: "Automation",
-      icon: <Bot className="w-4 h-4" />,
-    },
-    {
-      id: "settings",
-      label: "Settings",
-      icon: <Settings className="w-4 h-4" />,
-    },
-    { id: "logs", label: "Logs", icon: <Activity className="w-4 h-4" /> },
-  ];
+  const navigation = [
+    { label: "Community", items: [
+      { id: "users", label: "Users", icon: Users },
+      { id: "messages", label: "Messages", icon: Mail },
+      { id: "articles", label: "Community articles", icon: PenLine },
+    ] },
+    { label: "Publishing", items: [
+      { id: "news", label: "News", icon: FileText },
+      { id: "pages", label: "Pages", icon: FileText },
+    ] },
+    { label: "Operations", items: [
+      { id: "shop", label: "Shop", icon: ShoppingBag },
+      { id: "world", label: "World", icon: Globe2 },
+      { id: "automation", label: "Automation", icon: Bot },
+      { id: "settings", label: "Settings", icon: Settings },
+      { id: "logs", label: "Activity logs", icon: Activity },
+    ] },
+  ] as const;
+  const identity = isSsoAdmin
+    ? user?.email || user?.name || "admin"
+    : localStorage.getItem("admin_username") || "admin";
+
+  const selectTab = (tab: Tab) => {
+    setActiveTab(tab);
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", tab);
+    window.history.replaceState(window.history.state, "", url);
+    window.scrollTo(0, 0);
+  };
 
   return (
-    <div className="min-h-screen bg-background">
-      {/* Admin Header */}
-      <header className="glass border-b border-white/5 px-6 py-4">
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center">
-              <Shield className="w-5 h-5 text-primary" />
-            </div>
-            <div>
-              <h1 className="text-lg font-bold text-foreground">
-                Admin Dashboard
-              </h1>
-              <p className="text-xs text-muted-foreground">
-                Logged in as{" "}
-                {isSsoAdmin
-                  ? user?.email || user?.name || "admin"
-                  : localStorage.getItem("admin_username") || "admin"}
-              </p>
-            </div>
+    <div className="admin-dashboard">
+      <header className="admin-topbar">
+        <div className="admin-brand">
+          <img src="https://rs.rtsg.org/whiteandredrtsg_c075c4b3.png" alt="RTSG" />
+          <span className="admin-brand-divider" />
+          <h1>Administration</h1>
+        </div>
+        <div className="admin-topbar-actions">
+          <div className="admin-identity">
+            <Shield size={16} aria-hidden="true" />
+            <div><strong>Administrator</strong><span>{identity}</span></div>
           </div>
-          <Button
-            variant="ghost"
-            onClick={handleLogout}
-            className="rounded-xl text-muted-foreground hover:text-foreground hover:bg-white/5 gap-2"
-          >
-            <LogOut className="w-4 h-4" />
-            Logout
+          <a href="/" className="admin-view-site" aria-label="View public site"><ExternalLink size={15} /> <span>View site</span></a>
+          <Button variant="outline" onClick={handleLogout} className="admin-secondary" disabled={logoutMutation.isPending}>
+            <LogOut size={16} /> <span>Sign out</span>
           </Button>
         </div>
       </header>
 
-      <div className="max-w-7xl mx-auto px-6 py-8">
-        {/* Tab Navigation */}
-        <div className="flex items-center gap-1 mb-8 glass rounded-2xl p-1.5 w-fit flex-wrap">
-          {tabs.map(tab => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 ${
-                activeTab === tab.id
-                  ? "bg-primary/10 text-primary border border-primary/20"
-                  : "text-muted-foreground hover:text-foreground hover:bg-white/5"
-              }`}
-            >
-              {tab.icon}
-              {tab.label}
-            </button>
-          ))}
+      <div className="admin-layout">
+        <aside className="admin-sidebar">
+          <nav aria-label="Administration sections">
+            {navigation.map(group => (
+              <div className="admin-nav-group" key={group.label}>
+                <p>{group.label}</p>
+                {group.items.map(({ id, label, icon: Icon }) => (
+                  <button key={id} type="button" onClick={() => selectTab(id)}
+                    aria-current={activeTab === id ? "page" : undefined}
+                    className={activeTab === id ? "is-active" : ""}>
+                    <Icon size={18} aria-hidden="true" /><span>{label}</span>
+                  </button>
+                ))}
+              </div>
+            ))}
+          </nav>
+        </aside>
+        <div className="admin-mobile-nav">
+          <label htmlFor="admin-section">Dashboard section</label>
+          <select id="admin-section" value={activeTab} onChange={e => selectTab(e.target.value as Tab)}>
+            {navigation.map(group => <optgroup key={group.label} label={group.label}>
+              {group.items.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+            </optgroup>)}
+          </select>
         </div>
-
-        {/* Tab Content */}
-        {activeTab === "users" && <UsersPanel />}
-        {activeTab === "pages" && <PagesPanel />}
-        {activeTab === "messages" && <MessagesPanel />}
-        {activeTab === "articles" && <ArticlesPanel />}
-        {activeTab === "news" && <NewsPanel />}
-        {activeTab === "shop" && <ShopPanel />}
-        {activeTab === "world" && <WorldPanel />}
-        {activeTab === "automation" && <AutomationPanel />}
-        {activeTab === "settings" && <SettingsPanel token={token} />}
-        {activeTab === "logs" && <LogsPanel />}
+        <main className="admin-content" id="admin-main">
+          {activeTab === "users" && <UsersPanel />}
+          {activeTab === "pages" && <PagesPanel />}
+          {activeTab === "messages" && <MessagesPanel />}
+          {activeTab === "articles" && <ArticlesPanel />}
+          {activeTab === "news" && <NewsPanel />}
+          {activeTab === "shop" && <ShopPanel />}
+          {activeTab === "world" && <WorldPanel />}
+          {activeTab === "automation" && <AutomationPanel />}
+          {activeTab === "settings" && <SettingsPanel token={token} />}
+          {activeTab === "logs" && <LogsPanel />}
+        </main>
       </div>
     </div>
   );
+}
+
+function AdminStatus({ tone = "neutral", children }: { tone?: "neutral" | "red" | "amber" | "green"; children: React.ReactNode }) {
+  return <span className={`admin-status admin-status--${tone}`}><span aria-hidden="true" />{children}</span>;
+}
+
+function AdminEmpty({ children }: { children: React.ReactNode }) {
+  return <div className="admin-empty" role="status">{children}</div>;
+}
+
+function AdminSearch({ value, onChange, placeholder }: { value: string; onChange: (value: string) => void; placeholder: string }) {
+  return <div className="admin-search"><Search size={17} aria-hidden="true" /><input type="search" aria-label={placeholder} placeholder={placeholder} value={value} onChange={event => onChange(event.target.value)} /></div>;
+}
+
+function adminDate(date: Date | string | number) {
+  return new Date(date).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
 function formatLogMetadata(metadata: string | null) {
@@ -365,7 +387,10 @@ function LogsPanel() {
 // ─── Users Panel ────────────────────────────────────────────────────────────
 
 function UsersPanel() {
-  const { data: users, refetch } = trpc.users.list.useQuery();
+  const { data: users, refetch, isLoading, isError } = trpc.users.list.useQuery();
+  const [search, setSearch] = useState("");
+  const [roleFilter, setRoleFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
   const updateRole = trpc.users.updateRole.useMutation({
     onSuccess: () => {
       refetch();
@@ -432,174 +457,96 @@ function UsersPanel() {
     }
   };
 
-  return (
-    <div className="animate-fade-in">
-      <h2 className="text-xl font-bold text-foreground mb-4">
-        User Management
-      </h2>
-      <p className="text-sm text-muted-foreground mb-6">
-        Promote or demote users, mute accounts, or delete all articles/comments
-        from a user.
-      </p>
+  const accounts = users ?? [];
+  const roles = { admin: "Administrator", moderator: "Moderator", user: "Member" } as const;
+  const query = search.trim().toLowerCase();
+  const visibleUsers = accounts.filter(u =>
+    (!query || [u.name, u.email, String(u.id)].some(value => value?.toLowerCase().includes(query))) &&
+    (roleFilter === "all" || u.role === roleFilter) &&
+    (statusFilter === "all" || (statusFilter === "muted" ? u.isMuted : !u.isMuted))
+  );
+  const isBusy = updateRole.isPending || muteMutation.isPending || unmuteMutation.isPending ||
+    deleteUserArticlesMutation.isPending || deleteUserCommentsMutation.isPending;
 
-      <div className="glass rounded-2xl overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead>
-              <tr className="border-b border-white/5">
-                <th className="text-left px-5 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                  User
-                </th>
-                <th className="text-left px-5 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                  Email
-                </th>
-                <th className="text-left px-5 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                  Role
-                </th>
-                <th className="text-left px-5 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                  Joined
-                </th>
-                <th className="text-right px-5 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                  Actions
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {users?.map(u => (
-                <tr
-                  key={u.id}
-                  className="border-b border-white/5 last:border-0 hover:bg-white/[0.02] transition-colors"
-                >
-                  <td className="px-5 py-4">
-                    <span className="font-medium text-foreground">
-                      {u.name || "—"}
-                    </span>
-                  </td>
-                  <td className="px-5 py-4 text-sm text-muted-foreground">
-                    {u.email || "—"}
-                  </td>
-                  <td className="px-5 py-4">
-                    <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider ${
-                        u.role === "admin"
-                          ? "bg-primary/20 text-primary border border-primary/30"
-                          : u.role === "moderator"
-                            ? "bg-yellow-500/20 text-yellow-400 border border-yellow-500/30"
-                            : "bg-white/5 text-muted-foreground border border-white/10"
-                      }`}
-                    >
-                      {u.role === "admin" && <Crown className="w-2.5 h-2.5" />}
-                      {u.role === "moderator" && (
-                        <UserCheck className="w-2.5 h-2.5" />
-                      )}
-                      {u.role === "user" && <UserX className="w-2.5 h-2.5" />}
-                      {u.role}
-                    </span>
-                  </td>
-                  <td className="px-5 py-4 text-sm text-muted-foreground">
-                    {new Date(u.createdAt).toLocaleDateString()}
-                  </td>
-                  <td className="px-5 py-4 text-right">
-                    <div className="flex items-center justify-end gap-1">
-                      {u.role !== "admin" && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() =>
-                            updateRole.mutate({ userId: u.id, role: "admin" })
-                          }
-                          className="rounded-lg text-xs text-primary hover:bg-primary/10 h-7 px-2"
-                          title="Promote to Admin"
-                        >
-                          <Crown className="w-3.5 h-3.5" />
-                        </Button>
-                      )}
-                      {u.role !== "moderator" && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() =>
-                            updateRole.mutate({
-                              userId: u.id,
-                              role: "moderator",
-                            })
-                          }
-                          className="rounded-lg text-xs text-yellow-400 hover:bg-yellow-500/10 h-7 px-2"
-                          title="Set as Moderator"
-                        >
-                          <UserCheck className="w-3.5 h-3.5" />
-                        </Button>
-                      )}
-                      {u.role !== "user" && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() =>
-                            updateRole.mutate({ userId: u.id, role: "user" })
-                          }
-                          className="rounded-lg text-xs text-muted-foreground hover:bg-white/5 h-7 px-2"
-                          title="Demote to User"
-                        >
-                          <UserX className="w-3.5 h-3.5" />
-                        </Button>
-                      )}
-                      {u.isMuted ? (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() =>
-                            unmuteMutation.mutate({ userId: u.id })
-                          }
-                          className="rounded-lg text-xs text-green-400 hover:bg-green-500/10 h-7 px-2"
-                          title="Unmute User"
-                        >
-                          <UserCheck className="w-3.5 h-3.5" />
-                        </Button>
-                      ) : (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => muteMutation.mutate({ userId: u.id })}
-                          className="rounded-lg text-xs text-red-400 hover:bg-red-500/10 h-7 px-2"
-                          title="Mute User"
-                        >
-                          <UserX className="w-3.5 h-3.5" />
-                        </Button>
-                      )}
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleDeleteUserComments(u.id, u.name)}
-                        disabled={deleteUserCommentsMutation.isPending}
-                        className="rounded-lg text-xs text-orange-400 hover:bg-orange-500/10 h-7 px-2"
-                        title="Delete all comments by this user"
-                      >
-                        <MessageSquare className="w-3.5 h-3.5" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleDeleteUserArticles(u.id, u.name)}
-                        disabled={deleteUserArticlesMutation.isPending}
-                        className="rounded-lg text-xs text-destructive hover:bg-destructive/10 h-7 px-2"
-                        title="Delete all articles by this user"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+  return (
+    <section className="admin-workspace" aria-labelledby="admin-users-title">
+      <div className="admin-page-heading">
+        <div><h2 id="admin-users-title">Users</h2><p>Manage account permissions and community moderation.</p></div>
+      </div>
+      {!isLoading && !isError && (
+        <div className="admin-metrics" aria-label="Account overview">
+          <div><strong>{accounts.length}</strong><span>Total accounts</span></div>
+          <div><strong>{accounts.filter(u => u.role === "admin").length}</strong><span>Administrators</span></div>
+          <div><strong>{accounts.filter(u => u.role === "moderator").length}</strong><span>Moderators</span></div>
+          <div><strong>{accounts.filter(u => u.isMuted).length}</strong><span>Muted accounts</span></div>
         </div>
-        {(!users || users.length === 0) && (
-          <div className="p-8 text-center text-sm text-muted-foreground">
-            No users found.
-          </div>
+      )}
+      <div className="admin-data-surface">
+        <div className="admin-data-heading">
+          <h3>Account directory</h3>
+          {!isLoading && !isError && <span aria-live="polite">{visibleUsers.length} of {accounts.length} accounts</span>}
+        </div>
+        <div className="admin-filterbar">
+          <AdminSearch value={search} onChange={setSearch} placeholder="Search name, email or ID" />
+          <label>Role<select value={roleFilter} onChange={e => setRoleFilter(e.target.value)}>
+            <option value="all">All roles</option>
+            <option value="admin">Administrator</option>
+            <option value="moderator">Moderator</option>
+            <option value="user">Member</option>
+          </select></label>
+          <label>Status<select value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+            <option value="all">All statuses</option><option value="active">Not muted</option><option value="muted">Muted</option>
+          </select></label>
+        </div>
+        {isLoading ? <AdminEmpty>Loading accounts…</AdminEmpty> : isError ? <AdminEmpty>
+          <p>Unable to load the account directory.</p><Button variant="outline" onClick={() => refetch()}>Try again</Button>
+        </AdminEmpty> : visibleUsers.length === 0 ? <AdminEmpty>
+          {accounts.length ? "No accounts match these filters." : "No accounts found."}
+        </AdminEmpty> : (
+          <table className="admin-table admin-users-table">
+            <thead><tr><th scope="col">Account / email</th><th scope="col">Role</th><th scope="col">Moderation</th><th scope="col">Joined</th><th scope="col" className="admin-table-actions">Actions</th></tr></thead>
+            <tbody>{visibleUsers.map(u => (
+              <tr key={u.id}>
+                <td data-label="Account" className="admin-account-cell">
+                  <div className="admin-account-avatar" aria-hidden="true">{(u.name || u.email || "?").trim().slice(0, 1).toUpperCase()}</div>
+                  <div className="min-w-0">
+                    <strong>{u.name || "Unnamed account"}</strong>
+                    <span className="admin-account-email">{u.email || "No email provided"}</span>
+                    <span className="admin-account-id">ID {u.id}</span>
+                  </div>
+                </td>
+                <td data-label="Role"><AdminStatus tone={u.role === "admin" ? "red" : u.role === "moderator" ? "amber" : "neutral"}>{roles[u.role]}</AdminStatus></td>
+                <td data-label="Moderation"><AdminStatus tone={u.isMuted ? "amber" : "green"}>{u.isMuted ? "Muted" : "Not muted"}</AdminStatus></td>
+                <td data-label="Joined" className="admin-date-cell">{adminDate(u.createdAt)}</td>
+                <td data-label="Actions" className="admin-table-actions">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="outline" size="sm" className="admin-secondary" disabled={isBusy} aria-label={`Manage ${u.name || u.email || `account ${u.id}`}`}>Manage <ChevronDown size={15} /></Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="admin-action-menu">
+                      <DropdownMenuLabel>Account role</DropdownMenuLabel>
+                      {(["user", "moderator", "admin"] as const).map(role => role !== u.role && (
+                        <DropdownMenuItem key={role} onSelect={() => {
+                          if (confirm(`Change ${u.name || u.email || "this account"} to ${roles[role]}?`)) updateRole.mutate({ userId: u.id, role });
+                        }}>{role === "admin" ? <Crown /> : role === "moderator" ? <UserCheck /> : <Users />} Set as {roles[role].toLowerCase()}</DropdownMenuItem>
+                      ))}
+                      <DropdownMenuSeparator />
+                      <DropdownMenuLabel>Moderation</DropdownMenuLabel>
+                      <DropdownMenuItem onSelect={() => u.isMuted ? unmuteMutation.mutate({ userId: u.id }) : muteMutation.mutate({ userId: u.id })}>
+                        {u.isMuted ? <UserCheck /> : <UserX />} {u.isMuted ? "Unmute account" : "Mute account"}
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem variant="destructive" onSelect={() => handleDeleteUserComments(u.id, u.name)}><MessageSquare /> Delete all comments</DropdownMenuItem>
+                      <DropdownMenuItem variant="destructive" onSelect={() => handleDeleteUserArticles(u.id, u.name)}><Trash2 /> Delete all articles</DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </td>
+              </tr>
+            ))}</tbody>
+          </table>
         )}
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -978,7 +925,7 @@ function normalizeAuthorXUrl(value: string) {
 
 function NewsPanel() {
   const newsUtils = trpc.useUtils();
-  const { data: newsArticles } = trpc.news.list.useQuery({
+  const { data: newsArticles, isLoading: newsLoading, isError: newsError, refetch: refetchNews } = trpc.news.list.useQuery({
     includeUnpublished: true,
     limit: 100,
   });
@@ -1009,9 +956,20 @@ function NewsPanel() {
   const [tags, setTags] = useState<string[]>([]);
   const [tagInput, setTagInput] = useState("");
   const [successArticleUrl, setSuccessArticleUrl] = useState("");
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [wasPublished, setWasPublished] = useState(false);
+  const [newsSearch, setNewsSearch] = useState("");
+  const [newsFilter, setNewsFilter] = useState<"all" | "draft" | "published">("all");
+  const initialSnapshot = useRef<string | null>(null);
+  const formSnapshot = JSON.stringify([title, subtitle, category, excerpt, coverImageUrl,
+    isRichTextEmpty(content) ? "" : content, attributions, authorName, authorXUrl, makeFeatured, tags]);
+  const emptySnapshot = JSON.stringify(["", "", DEFAULT_NEWS_CATEGORY, "", "", "", "", "", "", false, []]);
+  const hasChanges = formSnapshot !== (initialSnapshot.current ?? emptySnapshot) || !!tagInput.trim();
   const coverInputRef = useRef<HTMLInputElement>(null);
 
   const resetForm = () => {
+    initialSnapshot.current = null;
+    setWasPublished(false);
     setEditingId(null);
     setTitle("");
     setSubtitle("");
@@ -1050,19 +1008,45 @@ function NewsPanel() {
     onError: (err: any) => toast.error(err.message),
   });
 
-  const startEdit = (article: any) => {
+  type NewsArticle = NonNullable<typeof newsArticles>[number];
+  const startEdit = (article: NewsArticle) => {
+    const articleCategory = (article.category || DEFAULT_NEWS_CATEGORY) as NewsCategory;
+    const articleTags = Array.isArray(article.tags) ? article.tags : [];
+    const featured = Boolean(article.isFeatured);
+    initialSnapshot.current = JSON.stringify([
+      article.title, article.subtitle || "", articleCategory, article.excerpt || "",
+      article.coverImageUrl || "", isRichTextEmpty(article.content || "") ? "" : article.content,
+      article.attributions || "", article.authorName || "", article.authorXUrl || "", featured, articleTags,
+    ]);
     setEditingId(article.id);
     setTitle(article.title);
     setSubtitle(article.subtitle || "");
-    setCategory((article.category || DEFAULT_NEWS_CATEGORY) as NewsCategory);
+    setCategory(articleCategory);
     setExcerpt(article.excerpt || "");
     setCoverImageUrl(article.coverImageUrl || "");
     setContent(article.content || "");
     setAttributions(article.attributions || "");
     setAuthorName(article.authorName || "");
     setAuthorXUrl(article.authorXUrl || "");
-    setMakeFeatured(Boolean(article.isFeatured));
-    setTags(Array.isArray(article.tags) ? article.tags : []);
+    setMakeFeatured(featured);
+    setTags(articleTags);
+    setTagInput("");
+    setWasPublished(article.status === "published" && article.isPublished);
+    setEditorOpen(true);
+    window.scrollTo(0, 0);
+  };
+
+  const openNewArticle = () => {
+    resetForm();
+    setEditorOpen(true);
+    window.scrollTo(0, 0);
+  };
+
+  const closeEditor = () => {
+    if (hasChanges && !confirm("Discard unsaved changes to this article?")) return;
+    resetForm();
+    setEditorOpen(false);
+    window.scrollTo(0, 0);
   };
 
   const addTag = (value: string) => {
@@ -1140,6 +1124,8 @@ function NewsPanel() {
       return;
     }
 
+    if (status === "draft" && wasPublished && !confirm("Move this published article back to draft? It will no longer be publicly available.")) return;
+
     try {
       const result = editingId
         ? await updateNews.mutateAsync({ id: editingId, ...payload })
@@ -1158,6 +1144,8 @@ function NewsPanel() {
       await refreshNews();
       setFeaturedChoice(null);
       resetForm();
+      setEditorOpen(false);
+      window.scrollTo(0, 0);
 
       if (status === "published") {
         setSuccessArticleUrl(result.articleUrl);
@@ -1208,448 +1196,179 @@ function NewsPanel() {
     }
   };
 
-  const isSaving =
-    createNews.isPending || updateNews.isPending || setFeatured.isPending;
-  const draftArticles =
-    newsArticles?.filter(
-      (article: any) => article.status === "draft" || !article.isPublished
-    ) ?? [];
-  const publishedArticles =
-    newsArticles?.filter(
-      (article: any) => article.status === "published" && article.isPublished
-    ) ?? [];
-
-  const renderArticleCard = (article: any) => (
-    <div
-      key={article.id}
-      className="glass rounded-2xl p-4 sm:p-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
-    >
-      <div className="min-w-0">
-        <div className="mb-1 flex items-center gap-2">
-          {article.isFeatured && article.isPublished && article.status === "published" && (
-            <Star className="h-3.5 w-3.5 shrink-0 text-primary" />
-          )}
-          {(article.status === "draft" || !article.isPublished) && (
-            <span className="rounded-full border border-yellow-500/30 bg-yellow-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-yellow-400">
-              Draft
-            </span>
-          )}
-          <h3 className="truncate font-semibold text-foreground">
-            {article.title}
-          </h3>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          {article.category} •{" "}
-          {new Date(article.createdAt).toLocaleDateString()}
-        </p>
-      </div>
-      <div className="flex shrink-0 items-center gap-1 self-end sm:self-auto">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => featureNews.mutate({ id: article.id })}
-          disabled={featureNews.isPending || isSaving || !article.isPublished || article.status !== "published"}
-          className={`h-8 w-8 rounded-lg p-0 ${article.isFeatured ? "text-primary" : "text-muted-foreground hover:text-foreground"}`}
-          title="Feature on RTSG News hero"
-          aria-label={`Feature ${article.title} on RTSG News`}
-          aria-pressed={Boolean(article.isFeatured && article.isPublished && article.status === "published")}
-        >
-          <Star className="w-4 h-4" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => startEdit(article)}
-          className="h-8 rounded-lg px-3 text-xs text-muted-foreground hover:text-foreground"
-        >
-          Edit
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            if (confirm(`Delete news article "${article.title}"?`))
-              deleteNews.mutate({ id: article.id });
-          }}
-          className="h-8 w-8 rounded-lg p-0 text-destructive hover:bg-destructive/10"
-          title="Delete news article"
-        >
-          <Trash2 className="w-4 h-4" />
-        </Button>
-      </div>
-    </div>
+  const isSaving = createNews.isPending || updateNews.isPending || setFeatured.isPending;
+  const editorBusy = isSaving || uploadImage.isPending;
+  const articles = newsArticles ?? [];
+  const isPublished = (article: NewsArticle) => article.status === "published" && article.isPublished;
+  const draftCount = articles.filter(article => !isPublished(article)).length;
+  const publishedCount = articles.length - draftCount;
+  const query = newsSearch.trim().toLowerCase();
+  const visibleArticles = articles.filter(article =>
+    (newsFilter === "all" || (newsFilter === "published" ? isPublished(article) : !isPublished(article))) &&
+    (!query || [article.title, article.subtitle, article.category, article.authorName, ...(article.tags ?? [])].some(value => value?.toLowerCase().includes(query)))
   );
 
   return (
-    <div className="animate-fade-in">
-      <h2 className="text-xl font-bold text-foreground mb-4">RTSG News</h2>
-      <p className="text-sm text-muted-foreground mb-6">
-        Create and manage news-only articles. These do not appear in the
-        community article feed.
-      </p>
-
-      <section className="glass rounded-2xl p-4 sm:p-6 mb-6" aria-labelledby="news-featured-heading">
-        <div className="mb-3 flex items-center gap-2">
-          <Star className="h-4 w-4 text-primary" aria-hidden="true" />
-          <h3 className="text-base font-semibold text-foreground" id="news-featured-heading">Featured article</h3>
+    <section className="admin-workspace" aria-labelledby="admin-news-title">
+      {!editorOpen ? <>
+        <div className="admin-page-heading">
+          <div><h2 id="admin-news-title">News</h2><p>Write and manage articles published on RTSG News.</p></div>
+          <Button onClick={openNewArticle} className="admin-primary"><Plus size={18} /> New article</Button>
         </div>
-        <p className="mb-4 text-sm text-muted-foreground">
-          Choose the article shown in the News hero, or automatically feature the most recently published article.
-        </p>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <label className="sr-only" htmlFor="news-featured-select">Article featured on the News hero</label>
-          <select
-            id="news-featured-select"
-            className="min-w-0 flex-1 w-full rounded-xl border border-white/10 bg-background px-3 py-2.5 text-sm text-foreground focus:outline-none focus:border-primary/50"
-            value={selectedFeaturedChoice}
-            disabled={featureOptionsLoading || featureOptionsError || featureNews.isPending || isSaving}
-            onChange={event => setFeaturedChoice(event.target.value)}
-          >
-            <option value="">Automatic — latest published article</option>
-            {featureOptions?.map(article => (
-              <option key={article.id} value={String(article.id)}>
-                {article.title}
-              </option>
-            ))}
-          </select>
-          <Button
-            type="button"
-            disabled={
-              featureOptionsLoading || featureOptionsError || featureNews.isPending || isSaving ||
-              selectedFeaturedChoice === currentFeaturedChoice ||
-              (!!selectedFeaturedChoice && !featureOptions?.some(article => String(article.id) === selectedFeaturedChoice))
-            }
-            onClick={() => featureNews.mutate({ id: selectedFeaturedChoice ? Number(selectedFeaturedChoice) : null })}
-            className="rounded-xl gap-2 shrink-0"
-          >
-            <Check className="h-4 w-4" aria-hidden="true" />
-            {featureNews.isPending ? "Saving…" : "Save selection"}
-          </Button>
-        </div>
-        {featureOptionsLoading && <p className="mt-2 text-xs text-muted-foreground" role="status">Loading published articles…</p>}
-        {featureOptionsError && <p className="mt-2 text-xs text-destructive" role="status">Unable to load published articles. Please refresh the page.</p>}
-      </section>
-
-      <div className="grid gap-6 2xl:grid-cols-[minmax(0,1.35fr)_minmax(22rem,0.65fr)]">
-        <div className="glass rounded-2xl p-4 sm:p-6">
-          <div className="mb-5 flex items-center justify-between gap-3">
-            <h3 className="text-lg font-semibold text-foreground">
-              {editingId ? "Edit News Article" : "New News Article"}
-            </h3>
-            {editingId && (
-              <Button
-                variant="ghost"
-                onClick={resetForm}
-                className="rounded-xl text-muted-foreground hover:text-foreground"
-              >
-                Cancel
-              </Button>
-            )}
+        <section className="admin-feature-strip" aria-labelledby="news-featured-heading">
+          <div className="admin-feature-description">
+            <Star size={20} aria-hidden="true" /><div>
+              <h3 id="news-featured-heading">Featured article</h3>
+              <p>{currentFeaturedChoice ? "A specific article is pinned to the News hero." : "The News hero follows the latest published article."}</p>
+            </div>
           </div>
-
-          <div className="space-y-4">
-            <div>
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2 block">
-                Title
-              </label>
-              <input
-                value={title}
-                onChange={event => setTitle(event.target.value)}
-                className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-foreground focus:outline-none focus:border-primary/50"
-                placeholder="News headline"
-              />
+          <div className="admin-feature-controls">
+            <label className="sr-only" htmlFor="news-featured-select">Article featured on the News hero</label>
+            <select id="news-featured-select" value={selectedFeaturedChoice} disabled={featureOptionsLoading || featureOptionsError || featureNews.isPending}
+              onChange={event => setFeaturedChoice(event.target.value)}>
+              <option value="">Automatic — latest published article</option>
+              {featureOptions?.map(article => <option key={article.id} value={String(article.id)}>{article.title}</option>)}
+            </select>
+            <Button variant="outline" className="admin-secondary" disabled={featureOptionsLoading || featureOptionsError || featureNews.isPending ||
+              selectedFeaturedChoice === currentFeaturedChoice || (!!selectedFeaturedChoice && !featureOptions?.some(article => String(article.id) === selectedFeaturedChoice))}
+              onClick={() => featureNews.mutate({ id: selectedFeaturedChoice ? Number(selectedFeaturedChoice) : null })}>
+              <Check size={16} /> {featureNews.isPending ? "Saving…" : "Save selection"}
+            </Button>
+          </div>
+          {featureOptionsLoading && <p role="status" className="admin-feature-feedback">Loading published articles…</p>}
+          {featureOptionsError && <p role="alert" className="admin-feature-feedback text-destructive">Unable to load featured article options.</p>}
+        </section>
+        <div className="admin-data-surface">
+          <div className="admin-data-heading"><h3>Article directory</h3><span aria-live="polite">{!newsLoading && !newsError ? `${visibleArticles.length} of ${articles.length} loaded articles` : ""}</span></div>
+          <div className="admin-filterbar admin-news-filterbar">
+            <div className="admin-list-tabs" role="group" aria-label="Filter articles by status">
+              {([{ id: "all", label: "All", count: articles.length }, { id: "draft", label: "Drafts", count: draftCount }, { id: "published", label: "Published", count: publishedCount }] as const).map(filter => (
+                <button key={filter.id} type="button" aria-pressed={newsFilter === filter.id} onClick={() => setNewsFilter(filter.id)}>{filter.label}<span>{filter.count}</span></button>
+              ))}
             </div>
-
-            <div>
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2 block">
-                Subtitle
-              </label>
-              <input
-                value={subtitle}
-                onChange={event => setSubtitle(event.target.value)}
-                className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-foreground focus:outline-none focus:border-primary/50"
-                placeholder="Short deck below the headline"
-              />
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2 block">
-                  Category
-                </label>
-                <select
-                  value={category}
-                  onChange={event =>
-                    setCategory(event.target.value as NewsCategory)
-                  }
-                  className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-foreground focus:outline-none focus:border-primary/50"
-                >
-                  {NEWS_CATEGORIES.map(categoryOption => (
-                    <option key={categoryOption} value={categoryOption}>
-                      {categoryOption === "Editorials"
-                        ? "Editorial"
-                        : categoryOption}
-                    </option>
-                  ))}
+            <AdminSearch value={newsSearch} onChange={setNewsSearch} placeholder="Search articles, authors or tags" />
+          </div>
+          {newsLoading ? <AdminEmpty>Loading articles…</AdminEmpty> : newsError ? <AdminEmpty><p>Unable to load news articles.</p><Button variant="outline" onClick={() => refetchNews()}>Try again</Button></AdminEmpty> : visibleArticles.length === 0 ? <AdminEmpty>{articles.length ? "No articles match these filters." : "No news articles yet. Select New article to get started."}</AdminEmpty> : (
+            <table className="admin-table admin-news-table">
+              <thead><tr><th scope="col">Headline / author</th><th scope="col">Category</th><th scope="col">Status</th><th scope="col">Created</th><th scope="col" className="admin-table-actions">Actions</th></tr></thead>
+              <tbody>{visibleArticles.map(article => {
+                const published = isPublished(article);
+                return <tr key={article.id}>
+                  <td data-label="Article"><div className="admin-article-title">
+                    {article.coverImageUrl && <img src={article.coverImageUrl} alt="" loading="lazy" />}
+                    <div className="min-w-0">
+                      <button type="button" className="admin-headline-link" onClick={() => startEdit(article)}>{article.title}</button>
+                      <span className="admin-article-author">{article.authorName || "RTSG"}</span>
+                      {article.isFeatured && published && <span className="admin-featured-label"><Star size={13} /> Featured</span>}
+                    </div>
+                  </div></td>
+                  <td data-label="Category">{article.category || "—"}</td>
+                  <td data-label="Status"><AdminStatus tone={published ? "green" : "amber"}>{published ? "Published" : "Draft"}</AdminStatus></td>
+                  <td data-label="Created" className="admin-date-cell">{adminDate(article.createdAt)}</td>
+                  <td data-label="Actions" className="admin-table-actions">
+                    <div className="admin-row-actions">
+                      <Button variant="outline" size="sm" className="admin-secondary" onClick={() => startEdit(article)}><PenLine size={15} /> Edit</Button>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild><Button variant="ghost" size="sm" aria-label={`More actions for ${article.title}`} disabled={featureNews.isPending || deleteNews.isPending}>More <ChevronDown size={14} /></Button></DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="admin-action-menu">
+                          <DropdownMenuItem disabled={!published || Boolean(article.isFeatured)} onSelect={() => featureNews.mutate({ id: article.id })}><Star /> Feature on News hero</DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem variant="destructive" onSelect={() => { if (confirm(`Delete news article "${article.title}"?`)) deleteNews.mutate({ id: article.id }); }}><Trash2 /> Delete article</DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+                  </td>
+                </tr>;
+              })}</tbody>
+            </table>
+          )}
+        </div>
+      </> : <>
+        <div className="admin-editor-heading">
+          <Button variant="ghost" className="admin-back" onClick={closeEditor} disabled={editorBusy}><ArrowLeft size={17} /> Back to articles</Button>
+          <div className="admin-page-heading"><div><h2 id="admin-news-title">{editingId ? "Edit article" : "New article"}</h2><p>{editingId ? "Edit the story and its publishing details." : "Create a story for RTSG News."}</p></div>
+            <AdminStatus tone={wasPublished ? "green" : "amber"}>{wasPublished ? "Published" : editingId ? "Draft" : "Unsaved draft"}</AdminStatus>
+          </div>
+        </div>
+        <div className="admin-editor-actions">
+          <div className="admin-editor-state" role="status">{isSaving ? "Saving changes…" : uploadImage.isPending ? "Uploading cover…" : hasChanges ? "Unsaved changes" : "Ready to edit"}</div>
+          <div className="admin-editor-buttons">
+            <Button variant="outline" className="admin-secondary" onClick={openPreview}><Eye size={17} /> Preview</Button>
+            <Button variant="outline" className="admin-secondary" onClick={() => handleSave("draft")} disabled={editorBusy}><Save size={17} /> {wasPublished ? "Move to draft" : "Save draft"}</Button>
+            <Button className="admin-primary" onClick={() => handleSave("published")} disabled={editorBusy}><Check size={17} /> {isSaving ? "Saving…" : wasPublished ? "Publish update" : "Publish article"}</Button>
+          </div>
+        </div>
+        <div className="admin-editor-layout">
+          <div className="admin-writing">
+            <section className="admin-form-section">
+              <h3>Story</h3>
+              <div className="admin-field">
+                <label htmlFor="news-title">Headline <span>Required</span></label>
+                <input id="news-title" className="admin-headline-input" value={title} onChange={e => setTitle(e.target.value)} placeholder="Enter the news headline" required />
+              </div>
+              <div className="admin-field">
+                <label htmlFor="news-subtitle">Subtitle <span>Required to publish</span></label>
+                <input id="news-subtitle" value={subtitle} onChange={e => setSubtitle(e.target.value)} placeholder="Short introduction below the headline" />
+              </div>
+              <div className="admin-field">
+                <h4 id="news-body-label">Article body <span>Required to publish</span></h4>
+                <div role="group" aria-labelledby="news-body-label"><RichTextEditor content={content} onChange={setContent} placeholder="Write the news article here…" size="large" imageUploadFolder="news" /></div>
+              </div>
+              <div className="admin-field">
+                <label htmlFor="news-attributions">Credits and attributions <span>Optional</span></label>
+                <textarea id="news-attributions" value={attributions} onChange={e => setAttributions(e.target.value)} rows={4} placeholder="Photo credits, contributors, sources, corrections, or other notes" />
+              </div>
+            </section>
+          </div>
+          <aside className="admin-publishing" aria-label="Publishing details">
+            <section className="admin-form-section">
+              <h3>Publishing details</h3>
+              <div className="admin-field"><label htmlFor="news-category">Category</label>
+                <select id="news-category" value={category} onChange={e => setCategory(e.target.value as NewsCategory)}>
+                  {NEWS_CATEGORIES.map(option => <option key={option} value={option}>{option === "Editorials" ? "Editorial" : option}</option>)}
                 </select>
               </div>
-              <div>
-                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2 block">
-                  Cover Image
-                </label>
-                <input
-                  ref={coverInputRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={event => {
-                    const file = event.target.files?.[0];
-                    if (file) handleCoverUpload(file);
-                    event.target.value = "";
-                  }}
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => coverInputRef.current?.click()}
-                  disabled={uploadImage.isPending}
-                  className="h-12 w-full rounded-xl border-white/10 gap-2"
-                >
-                  <ImageIcon className="w-4 h-4" />
-                  {uploadImage.isPending
-                    ? "Uploading..."
-                    : coverImageUrl
-                      ? "Replace Image"
-                      : "Upload Image"}
-                </Button>
+              <div className="admin-field">
+                <h4>Cover image</h4>
+                <input ref={coverInputRef} type="file" accept="image/*" className="hidden" onChange={e => { const file = e.target.files?.[0]; if (file) handleCoverUpload(file); e.target.value = ""; }} />
+                {coverImageUrl && <div className="admin-cover-preview"><img src={coverImageUrl} alt="Article cover" /><Button variant="ghost" size="sm" onClick={() => setCoverImageUrl("")} disabled={editorBusy}>Remove image</Button></div>}
+                <Button variant="outline" className="admin-secondary w-full" onClick={() => coverInputRef.current?.click()} disabled={editorBusy}><ImageIcon size={17} /> {uploadImage.isPending ? "Uploading…" : coverImageUrl ? "Replace image" : "Upload cover image"}</Button>
+                <p>Image files up to 5 MB.</p>
               </div>
-            </div>
-
-            {coverImageUrl && (
-              <div className="overflow-hidden rounded-xl border border-white/10">
-                <img
-                  src={coverImageUrl}
-                  alt=""
-                  className="h-44 w-full object-cover"
-                />
-                <div className="flex items-center justify-between gap-3 bg-white/[0.03] px-3 py-2">
-                  <span className="truncate text-xs text-muted-foreground">
-                    {coverImageUrl}
-                  </span>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setCoverImageUrl("")}
-                    className="h-7 rounded-lg px-2 text-xs text-destructive hover:bg-destructive/10"
-                  >
-                    Remove
-                  </Button>
+              <div className="admin-field">
+                <label htmlFor="news-excerpt">Summary <span>Optional</span></label>
+                <textarea id="news-excerpt" value={excerpt} onChange={e => setExcerpt(e.target.value)} rows={3} placeholder="A brief description of the article" />
+              </div>
+              <div className="admin-field">
+                <label htmlFor="news-tags">Tags <span>{tags.length}/12</span></label>
+                <div className="admin-tags">
+                  {tags.map(tag => <button type="button" key={tag} onClick={() => setTags(current => current.filter(item => item !== tag))} aria-label={`Remove tag ${tag}`}>{tag} <X size={13} /></button>)}
+                  <input id="news-tags" value={tagInput} onChange={e => setTagInput(e.target.value)} onKeyDown={handleTagKeyDown} onBlur={() => addTag(tagInput)} placeholder="Add a tag" />
                 </div>
+                <p>Press Enter or comma to add each tag.</p>
               </div>
-            )}
-
-            <div>
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2 block">
-                Excerpt
-              </label>
-              <textarea
-                value={excerpt}
-                onChange={event => setExcerpt(event.target.value)}
-                rows={2}
-                className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-foreground focus:outline-none focus:border-primary/50 resize-none"
-                placeholder="Short summary"
-              />
-            </div>
-
-            <div>
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2 block">
-                Tags
-              </label>
-              <div className="min-h-12 rounded-xl border border-white/10 bg-white/5 px-3 py-2 focus-within:border-primary/50">
-                <div className="flex flex-wrap items-center gap-2">
-                  {tags.map(tag => (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() =>
-                        setTags(currentTags =>
-                          currentTags.filter(item => item !== tag)
-                        )
-                      }
-                      className="rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-semibold text-primary"
-                      title="Remove tag"
-                    >
-                      {tag} ×
-                    </button>
-                  ))}
-                  <input
-                    value={tagInput}
-                    onChange={event => setTagInput(event.target.value)}
-                    onKeyDown={handleTagKeyDown}
-                    onBlur={() => addTag(tagInput)}
-                    className="min-w-32 flex-1 bg-transparent py-1 text-sm text-foreground outline-none placeholder:text-muted-foreground"
-                    placeholder={
-                      tags.length ? "Add tag" : "Type a tag and press Enter"
-                    }
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2 block">
-                Body
-              </label>
-              <RichTextEditor
-                content={content}
-                onChange={setContent}
-                placeholder="Write the news article body..."
-                size="large"
-                imageUploadFolder="news"
-              />
-            </div>
-
-            <div>
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2 block">
-                Contributors, Attributions, Etc.
-              </label>
-              <textarea
-                value={attributions}
-                onChange={event => setAttributions(event.target.value)}
-                rows={4}
-                className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-foreground focus:outline-none focus:border-primary/50 resize-y"
-                placeholder="Photo credits, reporting contributors, sources, corrections, or other article notes"
-              />
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2 block">
-                  Author / Contributor Name
-                </label>
-                <input
-                  value={authorName}
-                  onChange={event => setAuthorName(event.target.value)}
-                  className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-foreground focus:outline-none focus:border-primary/50"
-                  placeholder="RTSG"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2 block">
-                  X Link
-                </label>
-                <input
-                  value={authorXUrl}
-                  onChange={event => setAuthorXUrl(event.target.value)}
-                  className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-foreground focus:outline-none focus:border-primary/50"
-                  placeholder="@rtsg or https://x.com/rtsg"
-                />
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-4 text-sm text-muted-foreground">
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={makeFeatured}
-                  onChange={event => setMakeFeatured(event.target.checked)}
-                  className="h-4 w-4 accent-primary"
-                />
-                Feature on News hero when published
-              </label>
-            </div>
-
-            <div className="grid gap-3 lg:grid-cols-3">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={openPreview}
-                className="w-full rounded-xl gap-2 border-white/10"
-              >
-                <Eye className="w-4 h-4" />
-                Preview
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => handleSave("draft")}
-                disabled={isSaving}
-                className="w-full rounded-xl gap-2 border-white/10"
-              >
-                <Save className="w-4 h-4" />
-                {isSaving ? "Saving..." : "Save Draft"}
-              </Button>
-              <Button
-                type="button"
-                onClick={() => handleSave("published")}
-                disabled={isSaving}
-                className="w-full rounded-xl gap-2 bg-primary hover:bg-primary/90 text-primary-foreground"
-              >
-                <Check className="w-4 h-4" />
-                {isSaving ? "Publishing..." : "Publish Article"}
-              </Button>
-            </div>
-          </div>
+            </section>
+            <section className="admin-form-section">
+              <h3>Byline</h3>
+              <div className="admin-field"><label htmlFor="news-author">Author / contributor</label><input id="news-author" value={authorName} onChange={e => setAuthorName(e.target.value)} placeholder="RTSG" /></div>
+              <div className="admin-field"><label htmlFor="news-author-x">X profile <span>Optional</span></label><input id="news-author-x" value={authorXUrl} onChange={e => setAuthorXUrl(e.target.value)} placeholder="@rtsg or https://x.com/rtsg" /></div>
+            </section>
+            <section className="admin-form-section">
+              <h3>News homepage</h3>
+              <label className="admin-checkbox"><input type="checkbox" checked={makeFeatured} onChange={e => setMakeFeatured(e.target.checked)} /><span><strong>Feature on News hero</strong><small>Make this story the featured article when published.</small></span></label>
+            </section>
+          </aside>
         </div>
-
-        <div className="space-y-6">
-          <section>
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <h3 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-                Drafts
-              </h3>
-              <span className="text-xs text-muted-foreground">
-                {draftArticles.length}
-              </span>
-            </div>
-            <div className="space-y-2">
-              {draftArticles.length > 0 ? (
-                draftArticles.map(renderArticleCard)
-              ) : (
-                <div className="glass rounded-2xl p-8 text-center">
-                  <Save className="w-10 h-10 text-muted-foreground/30 mx-auto mb-3" />
-                  <p className="text-sm text-muted-foreground">
-                    No news drafts yet.
-                  </p>
-                </div>
-              )}
-            </div>
-          </section>
-
-          <section>
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <h3 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-                Published
-              </h3>
-              <span className="text-xs text-muted-foreground">
-                {publishedArticles.length}
-              </span>
-            </div>
-            <div className="space-y-2">
-              {publishedArticles.length > 0 ? (
-                publishedArticles.map(renderArticleCard)
-              ) : (
-                <div className="glass rounded-2xl p-8 text-center">
-                  <Star className="w-10 h-10 text-muted-foreground/30 mx-auto mb-3" />
-                  <p className="text-sm text-muted-foreground">
-                    No published news articles yet.
-                  </p>
-                </div>
-              )}
-            </div>
-          </section>
-        </div>
-      </div>
+      </>}
 
       {successArticleUrl && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4" role="dialog" aria-modal="true" aria-labelledby="article-success-title">
           <div className="glass w-full max-w-lg rounded-2xl border border-white/10 p-6 shadow-2xl">
             <div className="mb-4 flex items-start justify-between gap-4">
               <div>
                 <CheckCircle className="mb-3 h-9 w-9 text-primary" />
-                <h3 className="text-xl font-bold text-foreground">
-                  Article uploaded successfully!
+                <h3 id="article-success-title" className="text-xl font-bold text-foreground">
+                  Article published successfully
                 </h3>
               </div>
               <Button
@@ -1657,6 +1376,7 @@ function NewsPanel() {
                 variant="ghost"
                 size="sm"
                 onClick={() => setSuccessArticleUrl("")}
+                aria-label="Close publication confirmation"
                 className="h-8 w-8 rounded-lg p-0 text-muted-foreground hover:text-foreground"
               >
                 <X className="h-4 w-4" />
@@ -1694,7 +1414,7 @@ function NewsPanel() {
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 }
 
