@@ -9,6 +9,7 @@ import {
   mysqlTable,
   text,
   timestamp,
+  uniqueIndex,
   varchar,
 } from "drizzle-orm/mysql-core";
 
@@ -326,6 +327,30 @@ export const archiveEntries = mysqlTable(
   },
   t => [
     index("archive_feed").on(t.directoryId, t.archived, t.pinned, t.createdAt),
+  ]
+);
+// Keep submission-time details so an edited entry or account does not change a request.
+export const archiveCopyRequests = mysqlTable(
+  "archive_copy_requests",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    entryId: int("entryId").notNull().references(() => archiveEntries.id),
+    entryTitle: varchar("entryTitle", { length: 300 }).notNull(),
+    directoryName: varchar("directoryName", { length: 160 }).notNull(),
+    userId: int("userId").notNull(),
+    requesterName: text("requesterName"),
+    requesterEmail: varchar("requesterEmail", { length: 320 }),
+    requestedAt: timestamp("requestedAt").defaultNow().notNull(),
+    // MySQL allows multiple NULLs in a unique index. Handled requests retain
+    // their history while permitting a new outstanding request for the pair.
+    pending: boolean("pending").default(true),
+    handledAt: timestamp("handledAt"),
+    handledBy: varchar("handledBy", { length: 100 }),
+  },
+  t => [
+    uniqueIndex("archive_copy_request_pending_uq").on(t.entryId, t.userId, t.pending),
+    index("archive_copy_request_inbox_idx").on(t.pending, t.requestedAt, t.id),
+    index("archive_copy_request_time_idx").on(t.requestedAt, t.id),
   ]
 );
 export const archiveAttachments = mysqlTable(

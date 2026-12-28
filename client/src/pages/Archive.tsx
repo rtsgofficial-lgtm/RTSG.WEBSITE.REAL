@@ -4,12 +4,44 @@ import { Streamdown } from "streamdown";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../../server/routers";
 import "./archive.css";
 
 type Entry =
   inferRouterOutputs<AppRouter>["archive"]["entries"]["items"][number];
+
+function RequestCopyButton({ entryId }: { entryId: number }) {
+  const [open, setOpen] = useState(false);
+  const request = trpc.archive.requestCopy.useMutation({
+    onSuccess: () => setOpen(true),
+    onError: e => toast.error(e.message || "Unable to send copy request"),
+  });
+  return (
+    <Dialog open={open} onOpenChange={next => { if (!next) setOpen(false); }}>
+      <DialogTrigger asChild>
+        <button
+          type="button"
+          className="archive-request-copy"
+          disabled={request.isPending}
+          onClick={() => request.mutate({ entryId })}
+        >
+          {request.isPending ? "Sending…" : "Request Copy"}
+        </button>
+      </DialogTrigger>
+      <DialogContent className="archive-request-dialog" showCloseButton={false}>
+        <DialogTitle>message sent</DialogTitle>
+        <DialogDescription>
+          Your copy request is in the archive administrator's queue.
+        </DialogDescription>
+        <button type="button" className="archive-request-dismiss" onClick={() => setOpen(false)}>
+          Close
+        </button>
+      </DialogContent>
+    </Dialog>
+  );
+}
 const bootText = `RTSG INFORMATION SYSTEMS\nCENTRAL RESEARCH REPOSITORY\n\nINITIALIZING TERMINAL SESSION...\n\n[ OK ] Establishing secure connection\n[ OK ] Locating remote archive\n[ OK ] Loading repository index\n[ OK ] Authentication interface initialized\n\nNODE: RTSG-ARCHIVE-01\nACCESS LEVEL: RESTRICTED\nSESSION ID: 0xA7C319\n\nAWAITING USER INPUT_`;
 function Markdown({ text }: { text: string }) {
   return (
@@ -1083,6 +1115,7 @@ export default function Archive() {
                             </div>
                           )}
                           <div className="archive-entry-actions">
+                            <RequestCopyButton key={user?.id} entryId={entry.id} />
                             <button
                               onClick={() => {
                                 navigator.clipboard

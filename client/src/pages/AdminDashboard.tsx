@@ -1,5 +1,6 @@
 import { ABOUT_EDITORIAL_SLUG, ABOUT_INTRO_TITLE, ABOUT_INTRO_CONTENT } from "@shared/aboutIntro";
 import ArchiveAdmin from "@/components/ArchiveAdmin";
+import ArchiveRequests from "@/components/ArchiveRequests";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import {
@@ -59,6 +60,7 @@ type Tab =
   | "users"
   | "pages"
   | "messages"
+  | "archive-requests"
   | "articles"
   | "news"
   | "shop"
@@ -71,6 +73,7 @@ const DASHBOARD_TABS: Tab[] = [
   "users",
   "pages",
   "messages",
+  "archive-requests",
   "articles",
   "news",
   "shop",
@@ -116,6 +119,13 @@ export default function AdminDashboard() {
       { token },
       { enabled: !!token && !isSsoAdmin, retry: false }
     );
+  const requestCount = trpc.archive.copyRequestCount.useQuery(undefined, {
+    enabled: verified && !authLoading && !verifying && (isSsoAdmin || !!verifyData?.valid),
+    refetchInterval: 30_000,
+    refetchOnWindowFocus: true,
+    retry: false,
+  });
+  const pendingRequests = requestCount.data?.pending;
 
   useEffect(() => {
     if (isSsoAdmin) {
@@ -171,6 +181,7 @@ export default function AdminDashboard() {
     { label: "Community", items: [
       { id: "users", label: "Users", icon: Users },
       { id: "messages", label: "Messages", icon: Mail },
+      { id: "archive-requests", label: "Archive requests", icon: Copy },
       { id: "articles", label: "Community articles", icon: PenLine },
     ] },
     { label: "Publishing", items: [
@@ -228,6 +239,9 @@ export default function AdminDashboard() {
                     aria-current={activeTab === id ? "page" : undefined}
                     className={activeTab === id ? "is-active" : ""}>
                     <Icon size={18} aria-hidden="true" /><span>{label}</span>
+                    {id === "archive-requests" && !!pendingRequests && (
+                      <span className="admin-request-badge" aria-label={`${pendingRequests} pending copy requests`}>{pendingRequests > 99 ? "99+" : pendingRequests}</span>
+                    )}
                   </button>
                 ))}
               </div>
@@ -238,14 +252,20 @@ export default function AdminDashboard() {
           <label htmlFor="admin-section">Dashboard section</label>
           <select id="admin-section" value={activeTab} onChange={e => selectTab(e.target.value as Tab)}>
             {navigation.map(group => <optgroup key={group.label} label={group.label}>
-              {group.items.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+              {group.items.map(item => <option key={item.id} value={item.id}>{item.label}{item.id === "archive-requests" && !!pendingRequests ? ` (${pendingRequests})` : ""}</option>)}
             </optgroup>)}
           </select>
+          {!!pendingRequests && activeTab !== "archive-requests" && (
+            <button className="admin-mobile-request-alert" onClick={() => selectTab("archive-requests")}>
+              {pendingRequests} pending archive {pendingRequests === 1 ? "request" : "requests"}
+            </button>
+          )}
         </div>
         <main className="admin-content" id="admin-main">
           {activeTab === "users" && <UsersPanel />}
           {activeTab === "pages" && <PagesPanel />}
           {activeTab === "messages" && <MessagesPanel />}
+          {activeTab === "archive-requests" && <ArchiveRequests pending={pendingRequests} />}
           {activeTab === "articles" && <ArticlesPanel />}
           {activeTab === "news" && <NewsPanel />}
           {activeTab === "shop" && <ShopPanel />}

@@ -304,6 +304,47 @@
 .archive-admin-health strong.is-ready { color: #a6e3bd; }
 .archive-admin-file { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 1px solid #3a3b43; padding: 9px 0; }
 .archive-admin-file strong { overflow-wrap: anywhere; }
+.admin-request-badge {
+  margin-left: auto;
+  min-width: 24px;
+  border: 1px solid #a24a54;
+  background: #762c39;
+  color: #fff;
+  padding: 2px 6px;
+  font-size: 12px;
+  font-weight: 650;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.admin-mobile-request-alert {
+  display: none;
+}
+.archive-request-inbox-heading { flex-wrap: wrap; }
+.archive-request-filter { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.archive-request-table { table-layout: fixed; }
+.archive-request-table th:nth-child(1) { width: 27%; }
+.archive-request-table th:nth-child(2) { width: 25%; }
+.archive-request-table th:nth-child(3) { width: 17%; }
+.archive-request-table th:nth-child(4) { width: 14%; }
+.archive-request-table th:nth-child(5) { width: 17%; }
+.archive-request-table td { overflow-wrap: anywhere; vertical-align: top; }
+.archive-request-table .admin-table-actions { white-space: normal; }
+.archive-request-table .admin-table-actions button { white-space: normal; height: auto; min-height: 36px; }
+.archive-request-entry-link, .archive-request-email { color: #f6a3a6; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.archive-request-entry-link { font-weight: 650; }
+.archive-request-email, .archive-request-detail { display: block; margin-top: 6px; font-size: 13px; }
+.archive-request-detail { color: var(--muted-foreground); }
+.archive-request-pagination { display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--admin-line); padding: 14px 20px; gap: 10px; color: var(--muted-foreground); font-size: 13px; }
+@media (max-width: 970px) {
+  .admin-mobile-nav { flex-wrap: wrap; }
+  .admin-mobile-request-alert { display: block; flex-basis: 100%; text-align: left; color: #ffc0c4; background: #53232b; border: 1px solid #97434f; padding: 8px 12px; font-weight: 600; }
+}
+@media (max-width: 730px) {
+  .archive-request-table .admin-table-actions { grid-column: 1 / -1; }
+  .archive-request-table .admin-table-actions button { width: 100%; min-height: 44px; }
+  .archive-request-table td:nth-child(2) { grid-column: 1 / -1; }
+  .archive-request-pagination { padding-inline: 13px; }
+}
 @media (max-width: 700px) {
   .archive-admin-health { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .archive-admin-file { align-items: flex-start; flex-wrap: wrap; }

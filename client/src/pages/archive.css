@@ -791,6 +791,47 @@
 .archive-filters { padding-block: 5px; margin-bottom: 0; }
 .archive-shell textarea { min-height: 160px; }
 .archive-shell .archive-metadata textarea { min-height: 100px; }
+
+.archive-shell .archive-entry-actions .archive-request-copy {
+  border: 1px solid #578462;
+  padding: 8px 13px;
+  color: #c6eacb;
+  background: #183222;
+  font-weight: 600;
+}
+.archive-shell .archive-entry-actions .archive-request-copy:hover:not(:disabled) {
+  background: #274e32;
+  color: #f2fff3;
+}
+/* The confirmation lives in a portal outside the archive shell. */
+.archive-request-dialog {
+  max-width: min(390px, calc(100vw - 32px));
+  border: 1px solid #50775a;
+  border-radius: 3px;
+  background: #0d1710;
+  color: #def2df;
+  box-shadow: 0 20px 80px #0009;
+  font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+}
+.archive-request-dialog [data-slot="dialog-title"] {
+  color: #d5f4d7;
+  font-size: 20px;
+  letter-spacing: -.03em;
+}
+.archive-request-dialog [data-slot="dialog-description"] {
+  color: #a9bdae;
+  line-height: 1.7;
+}
+.archive-request-dismiss {
+  justify-self: end;
+  min-height: 40px;
+  border: 1px solid #578462;
+  padding: 7px 18px;
+  background: #183222;
+  color: #d5f4d7;
+}
+.archive-request-dismiss:hover { background: #274e32; }
+.archive-request-dialog :focus-visible { outline: 2px solid #b6e6b0; outline-offset: 3px; }
 @media (max-width: 760px) {
   .archive-header { padding: 16px 16px 13px; gap: 5px; }
   .archive-header > div:first-child > p.archive-muted { display: none; }

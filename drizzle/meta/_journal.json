@@ -120,6 +120,13 @@
       "when": 1798487307829,
       "tag": "0016_news_comments",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "5",
+      "when": 1798494258673,
+      "tag": "0017_archive_copy_requests",
+      "breakpoints": true
     }
   ]
 }

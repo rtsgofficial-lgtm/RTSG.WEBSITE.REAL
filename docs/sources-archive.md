@@ -120,3 +120,11 @@ Updated: app routing/layout, Resources entrance, login return destination, admin
 ### Read-only inventory / cleanup preparation
 
 With the intended server environment loaded, run `pnpm exec tsx scripts/archive-storage-inventory.ts` from the checkout. It reports aggregate counts of unmatched objects and old unlinked attachments, **never keys or contents**, and deletes nothing. Review mismatches and backup requirements before any separate deletion; R2 listing and DB metadata are not an atomic snapshot.
+
+### Copy requests (migration 0017)
+
+Every visible archive entry offers **Request Copy** to cleared, signed-in accounts. A successful database submission opens a “message sent” dialog. It does not email the user or send a file automatically. The server records the entry ID/title, directory, registered requester account ID/name/email, and request timestamp. If an account has no email on file, the inbox displays that fact. A unique pending constraint prevents duplicate outstanding requests for the same entry and account; after an admin marks a request handled, the user may request it again and the previous request remains in the history.
+
+Administrators use **Admin Dashboard → Archive requests**. The sidebar count and inbox refresh every 30 seconds while the dashboard is in focus. The inbox includes entry links, contact email links, UTC timestamps, pending/handled filters, and an audited Mark handled action. Only dashboard-authorized admins can list, count or handle these requests. Ordinary readers can only submit requests for entries they are authorized to see.
+
+Before deploying the feature, apply `0017_archive_copy_requests.sql` (and any earlier outstanding migrations) with `pnpm exec drizzle-kit migrate` using the production database environment. This creates one new table and doesn't change existing archive data. The site's current release switch is unchanged.

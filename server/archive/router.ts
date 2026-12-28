@@ -6,6 +6,7 @@ import {
   getTableColumns,
   inArray,
   isNotNull,
+  isNull,
   ne,
   like,
   or,
@@ -20,6 +21,7 @@ import { router, publicProcedure } from "../_core/trpc";
 import {
   archiveAttachments,
   archiveAudit,
+  archiveCopyRequests,
   archiveDirectories,
   archiveEntries,
   archiveGrants,
@@ -43,6 +45,8 @@ const { searchText: _searchColumn, ...entryColumns } =
   getTableColumns(archiveEntries);
 const id = z.number().int().positive();
 const directoryId = z.string().min(1).max(80);
+// The same directory visibility rule is enforced for entry retrieval and requests.
+const activeDirectory = sql`EXISTS (SELECT 1 FROM archive_directories d JOIN archive_directories p ON p.id=d.parentId WHERE d.id=${archiveEntries.directoryId} AND d.archived=false AND p.archived=false)`;
 const entryFields = z.object({
   directoryId,
   title: z.string().max(300).default(""),
@@ -330,6 +334,80 @@ export function createArchiveRouter(
         .from(archiveDirectories)
         .orderBy(asc(archiveDirectories.position))
     ),
+    requestCopy: reader
+      .input(z.object({ entryId: id }))
+      .mutation(async ({ ctx, input }) => {
+        const db = await database();
+        const [entry] = await db.select({
+          id: archiveEntries.id,
+          title: archiveEntries.title,
+          directoryName: archiveDirectories.name,
+        }).from(archiveEntries)
+          .innerJoin(archiveDirectories, eq(archiveDirectories.id, archiveEntries.directoryId))
+          .where(and(
+            eq(archiveEntries.id, input.entryId),
+            isStaff(ctx.user) ? undefined : and(eq(archiveEntries.archived, false), activeDirectory)
+          )).limit(1);
+        if (!entry) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Archive entry not available" });
+        }
+        // Identity and timestamp are server/database supplied, never client input.
+        // The unique pending index makes retries/double clicks safe.
+        await db.insert(archiveCopyRequests).values({
+          entryId: entry.id,
+          entryTitle: entry.title,
+          directoryName: entry.directoryName,
+          userId: ctx.user.id,
+          requesterName: ctx.user.name,
+          requesterEmail: ctx.user.email,
+        }).onDuplicateKeyUpdate({ set: { id: sql`${archiveCopyRequests.id}` } });
+        return { success: true };
+      }),
+    copyRequestCount: admin.query(async () => {
+      const db = await database();
+      const [result] = await db.select({ count: sql<number>`COUNT(*)` })
+        .from(archiveCopyRequests).where(eq(archiveCopyRequests.pending, true));
+      return { pending: Number(result?.count || 0) };
+    }),
+    copyRequests: admin
+      .input(z.object({
+        page: z.number().int().min(0).max(10000).default(0),
+        filter: z.enum(["pending", "handled", "all"]).default("pending"),
+      }))
+      .query(async ({ input }) => {
+        const db = await database();
+        const rows = await db.select({
+          ...getTableColumns(archiveCopyRequests),
+          entryArchived: archiveEntries.archived,
+        }).from(archiveCopyRequests)
+          .innerJoin(archiveEntries, eq(archiveEntries.id, archiveCopyRequests.entryId))
+          .where(input.filter === "pending" ? eq(archiveCopyRequests.pending, true)
+            : input.filter === "handled" ? isNull(archiveCopyRequests.pending) : undefined)
+          .orderBy(desc(archiveCopyRequests.requestedAt), desc(archiveCopyRequests.id))
+          .limit(51).offset(input.page * 50);
+        return { items: rows.slice(0, 50), hasMore: rows.length > 50 };
+      }),
+    handleCopyRequest: admin
+      .input(z.object({ id }))
+      .mutation(async ({ ctx, input }) => {
+        const db = await database();
+        await db.transaction(async tx => {
+          const [request] = await tx.select({ pending: archiveCopyRequests.pending })
+            .from(archiveCopyRequests).where(eq(archiveCopyRequests.id, input.id)).for("update");
+          if (!request) throw new TRPCError({ code: "NOT_FOUND", message: "Request not found" });
+          if (!request.pending) return;
+          const actor = ctx.user?.role === "admin" ? String(ctx.user.id) : "dashboard-admin";
+          await tx.update(archiveCopyRequests).set({
+            pending: null,
+            handledAt: sql`CURRENT_TIMESTAMP`,
+            handledBy: actor,
+          }).where(eq(archiveCopyRequests.id, input.id));
+          await tx.insert(archiveAudit).values({
+            actor, action: "copy_request.handled", target: String(input.id),
+          });
+        });
+        return { success: true };
+      }),
     entries: reader
       .input(
         z.object({
@@ -352,9 +430,7 @@ export function createArchiveRouter(
         const conditions: SQL[] = [
           eq(archiveEntries.archived, isStaff(ctx.user) && input.archived),
         ];
-        if (!isStaff(ctx.user)) conditions.push(
-          sql`EXISTS (SELECT 1 FROM archive_directories d JOIN archive_directories p ON p.id=d.parentId WHERE d.id=${archiveEntries.directoryId} AND d.archived=false AND p.archived=false)`
-        );
+        if (!isStaff(ctx.user)) conditions.push(activeDirectory);
         if (input.entryId)
           conditions.push(eq(archiveEntries.id, input.entryId));
         if (input.directoryId)
