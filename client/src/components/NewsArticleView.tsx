@@ -59,12 +59,16 @@ export default function NewsArticleView({
   backHref,
   backLabel = "RTSG News",
   preview = false,
+  actions,
+  discussion,
 }: {
   article: NewsArticleViewData;
   onBack?: () => void;
   backHref?: string;
   backLabel?: string;
   preview?: boolean;
+  actions?: React.ReactNode;
+  discussion?: React.ReactNode;
 }) {
   const tags = Array.isArray(article.tags) ? article.tags : [];
   const publishedDate = article.publishedAt ?? article.createdAt;
@@ -140,7 +144,7 @@ export default function NewsArticleView({
               ))}
             </div>
           )}
-          <div className="mt-6 flex flex-wrap gap-4 border-t border-[#3b0b16] pt-3 text-xs font-semibold uppercase tracking-[0.1em] text-[#f6f1ea]/50">
+          <div className="mt-6 flex flex-wrap items-center gap-4 border-t border-[#3b0b16] pt-3 text-xs font-semibold uppercase tracking-[0.1em] text-[#f6f1ea]/50">
             <AuthorByline article={article} />
             {date && !Number.isNaN(date.getTime()) && (
               <time
@@ -151,6 +155,7 @@ export default function NewsArticleView({
                 {formatDate(date)}
               </time>
             )}
+            {actions}
           </div>
         </div>
       </header>
@@ -178,6 +183,7 @@ export default function NewsArticleView({
             <p className="whitespace-pre-wrap">{article.attributions}</p>
           </aside>
         )}
+        {discussion}
       </div>
     </article>
   );

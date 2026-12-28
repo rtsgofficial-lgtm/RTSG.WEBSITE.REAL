@@ -26,7 +26,7 @@ describe.runIf(ARCHIVE_UNDER_CONSTRUCTION)("paused archive", () => {
         await expect(operation()).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
       }
     }
-    await expect(appRouter.createCaller(context("admin")).archive.policy()).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    await expect(appRouter.createCaller(context("user")).archive.policy()).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
   it("blocks direct file requests without calling downstream handlers", () => {

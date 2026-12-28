@@ -14,6 +14,7 @@ const db = vi.hoisted(() => ({
   getNewsArticleById: vi.fn(),
   getNewsArticles: vi.fn(),
   getFeaturedNewsArticle: vi.fn(),
+  getBreakingNewsArticle: vi.fn(),
   getNewsSitemapEntries: vi.fn(),
   isUnderConstruction: vi.fn(),
   getPageBySlug: vi.fn(),
@@ -41,6 +42,8 @@ const article = {
   updatedAt: now,
   status: "published" as const,
   isPublished: true,
+  viewCount: 127,
+  commentCount: 4,
 };
 const template =
   '<html><head><title>Default</title><link rel="canonical" href="https://rtsg.org/"></head><body><div id="root"></div></body></html>';
@@ -71,6 +74,7 @@ beforeEach(() => {
   db.getNewsArticleById.mockResolvedValue(article);
   db.getNewsArticles.mockResolvedValue([article]);
   db.getFeaturedNewsArticle.mockResolvedValue(article);
+  db.getBreakingNewsArticle.mockResolvedValue(undefined);
   db.getNewsSitemapEntries.mockResolvedValue([article]);
   db.getArticles.mockResolvedValue([]);
   db.isUnderConstruction.mockResolvedValue(false);
@@ -92,6 +96,8 @@ describe("RTSG News SEO", () => {
       id: 42,
       article: { content: article.content, publishedAt: article.publishedAt },
     });
+    expect(bootstrapData(page.html).article).not.toHaveProperty("viewCount");
+    expect(bootstrapData(page.html).article.commentCount).toBe(4);
     expect(jsonLd(page.html)).toMatchObject({
       "@type": "NewsArticle",
       headline: "Trade & Industry",
@@ -102,6 +108,28 @@ describe("RTSG News SEO", () => {
       publisher: { name: "RTSG News", "@type": "NewsMediaOrganization", parentOrganization: { "@id": "https://rtsg.org/#organization" } },
       image: ["https://rs.rtsg.org/cover.jpg"],
     });
+  });
+
+  it("includes comment totals in initial listing HTML but keeps views private", async () => {
+    const page = await renderSeoPage(template, "/", req());
+    expect(page.html).toContain("4 comments");
+    const bootstrap = bootstrapData(page.html);
+    expect(bootstrap.articles[0].commentCount).toBe(4);
+    expect(bootstrap.articles[0]).not.toHaveProperty("viewCount");
+    expect(bootstrap.featured).not.toHaveProperty("viewCount");
+  });
+
+  it("includes a separately pinned breaking story even outside the latest listing", async () => {
+    db.getBreakingNewsArticle.mockResolvedValue({ ...article, id: 99, title: "Breaking report", viewCount: 85 });
+    const page = await renderSeoPage(template, "/", req());
+    const bootstrap = bootstrapData(page.html);
+    expect(bootstrap.breaking.id).toBe(99);
+    expect(bootstrap.featured.id).toBe(42);
+    expect(bootstrap.breaking).not.toHaveProperty("viewCount");
+    expect(page.html).toContain('href="/articles/99/breaking-report"');
+    expect(page.html).toContain('href="/articles/42/trade-industry"');
+    expect(page.html).toContain(">Breaking</p>");
+    expect(page.html).toContain(">Featured</p>");
   });
 
   it("consolidates main-domain article aliases to the news subdomain", async () => {

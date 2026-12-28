@@ -4,6 +4,7 @@ import {
   getArticles,
   getNewsArticleById,
   getFeaturedNewsArticle,
+  getBreakingNewsArticle,
   getNewsSitemapEntries,
   getNewsArticles,
   getPageBySlug,
@@ -12,6 +13,7 @@ import {
 } from "../db";
 import { ENV } from "./env";
 import { createNewsArticlePath } from "@shared/newsSlugs";
+import { resolveNewsPlacements } from "@shared/newsPlacements";
 import {
   getNewsCategoryBySlug,
   NEWS_CATEGORIES,
@@ -389,6 +391,7 @@ function newsCard(article: NewsArticle) {
     authorName: article.authorName,
     createdAt: article.createdAt,
     publishedAt: article.publishedAt,
+    commentCount: article.commentCount ?? null,
   };
 }
 
@@ -433,18 +436,27 @@ async function getNewsListingMeta(
     limit: category ? 30 : 9,
     category,
   });
-  const featured = home ? await getFeaturedNewsArticle() : undefined;
+  const [explicitFeatured, explicitBreaking] = home
+    ? await Promise.all([getFeaturedNewsArticle(), getBreakingNewsArticle()])
+    : [undefined, undefined];
+  const { breaking, featured } = home
+    ? resolveNewsPlacements(articles, explicitBreaking, explicitFeatured)
+    : { breaking: null, featured: null };
   meta.bootstrap = {
     kind: "listing",
     category,
     articles: articles.map(newsCard),
-    ...(home && { featured: featured ? newsCard(featured) : null }),
+    // Seed explicit picks; the browser resolves the same automatic fallbacks.
+    ...(home && {
+      featured: explicitFeatured ? newsCard(explicitFeatured) : null,
+      breaking: explicitBreaking ? newsCard(explicitBreaking) : null,
+    }),
   };
 
-  const entries =
-    featured && !articles.some(a => a.id === featured.id)
-      ? [featured, ...articles]
-      : articles;
+  const entries = Array.from(new Map(
+    [breaking, featured, ...articles].filter((article): article is NewsArticle => article != null)
+      .map(article => [article.id, article])
+  ).values());
   const categoryLinks = NEWS_CATEGORIES.map(
     name =>
       `<a href="${base}/${NEWS_CATEGORY_SLUGS[name]}">${escapeHtml(name)}</a>`
@@ -452,7 +464,8 @@ async function getNewsListingMeta(
   const articleLinks = entries
     .map(article => {
       const date = newsPublicationDate(article);
-      return `<article class="border-b border-[#3b0b16] py-6"><h2 class="font-serif text-3xl font-black"><a href="${escapeHtml(createNewsArticlePath(article, { subdomain }))}">${escapeHtml(article.title)}</a></h2>${article.subtitle || article.excerpt ? `<p>${escapeHtml(article.subtitle || article.excerpt || "")}</p>` : ""}<p>${escapeHtml(article.authorName || SITE_NAME)}${date ? ` · <time datetime="${date}">${date.slice(0, 10)}</time>` : ""}</p></article>`;
+      const placementLabel = article.id === breaking?.id && article.id === featured?.id ? "Breaking · Featured" : article.id === breaking?.id ? "Breaking" : article.id === featured?.id ? "Featured" : "";
+      return `<article class="border-b border-[#3b0b16] py-6">${placementLabel ? `<p class="text-xs uppercase font-bold">${placementLabel}</p>` : ""}<h2 class="font-serif text-3xl font-black"><a href="${escapeHtml(createNewsArticlePath(article, { subdomain }))}">${escapeHtml(article.title)}</a></h2>${article.subtitle || article.excerpt ? `<p>${escapeHtml(article.subtitle || article.excerpt || "")}</p>` : ""}<p>${escapeHtml(article.authorName || SITE_NAME)}${date ? ` · <time datetime="${date}">${date.slice(0, 10)}</time>` : ""}${article.commentCount == null ? "" : ` · ${article.commentCount} ${article.commentCount === 1 ? "comment" : "comments"}`}</p></article>`;
     })
     .join("");
   meta.body = `<main class="min-h-screen bg-[#050506] text-[#f6f1ea] mx-auto px-6 py-10"><h1 class="font-serif text-5xl font-black">${escapeHtml(category || NEWS_NAME)}</h1><nav class="flex flex-wrap gap-4 py-4"><a href="${base || "/"}">RTSG News</a> ${categoryLinks}</nav>${articleLinks}</main>${publisherFooter}`;

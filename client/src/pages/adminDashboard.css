@@ -273,3 +273,38 @@
 @media (prefers-reduced-motion: reduce) {
   .admin-dashboard *, .admin-action-menu * { transition: none !important; animation-duration: .01ms !important; }
 }
+
+.admin-news-views { font-variant-numeric: tabular-nums; }
+.admin-news-views strong { display: block; font-size: 15px; color: #f4f4f6; font-weight: 650; }
+.admin-news-views small { display: block; color: #b6bbc6; font-size: 12px; white-space: nowrap; }
+.admin-news-pagination { display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 14px 20px; border-top: 1px solid var(--admin-line); color: var(--muted-foreground); font-size: 13px; }
+
+/* Separate homepage editorial slots, aligned as one management surface. */
+.admin-home-placements { margin-bottom: 26px; border: 1px solid var(--admin-line); background: var(--admin-panel); }
+.admin-placements-heading { padding: 17px 20px 13px; border-bottom: 1px solid var(--admin-line); }
+.admin-placements-heading h3 { font-size: 18px; font-weight: 650; }
+.admin-placements-heading p { color: var(--muted-foreground); font-size: 13px; margin-top: 4px; }
+.admin-home-placements .admin-feature-strip { border-top: 0; border-right: 0; border-bottom: 1px solid var(--admin-line); margin: 0; }
+.admin-home-placements .admin-feature-strip:last-child { border-bottom: 0; }
+.admin-home-placements .admin-feature-controls > button { min-width: 132px; }
+.admin-home-placements > .admin-feature-feedback { padding: 0 20px 12px; }
+.admin-breaking-icon { color: #ffa2a8; }
+.admin-placement-labels { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.admin-publishing .admin-checkbox + .admin-checkbox { margin-top: 16px; }
+@media (max-width: 730px) { .admin-placements-heading { padding: 14px 13px; } }
+
+/* Archive operations: clear, flat status rows and readable queue. */
+.archive-admin-panel { border: 1px solid #414047; border-radius: 4px; padding: clamp(16px, 2.4vw, 26px); background: linear-gradient(145deg,#272329c9,#17181cee); min-width: 0; }
+.archive-admin-panel h4 { font-size: 17px; color: #f2f3f6; }
+.archive-admin-state { border: 1px solid #75525b; color: #ffd0d2; padding: 6px 10px; font-size: 13px; font-weight: 650; }
+.archive-admin-health { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); border: 1px solid #3a3b43; }
+.archive-admin-health > div { padding: 12px; border-bottom: 1px solid #3a3b43; min-width: 0; }
+.archive-admin-health span { display: block; font-size: 13px; color: #c6c7d0; }
+.archive-admin-health strong { display: block; color: #f2c5a1; font-size: 15px; margin-top: 4px; }
+.archive-admin-health strong.is-ready { color: #a6e3bd; }
+.archive-admin-file { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 1px solid #3a3b43; padding: 9px 0; }
+.archive-admin-file strong { overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .archive-admin-health { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .archive-admin-file { align-items: flex-start; flex-wrap: wrap; }
+}

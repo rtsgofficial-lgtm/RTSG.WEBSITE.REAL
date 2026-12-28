@@ -693,3 +693,119 @@
     font-size: 12px;
   }
 }
+
+/* Research workstation — restrained terminal character, editorial readability. */
+.archive-shell {
+  --arc-bg: #0b100e;
+  --arc-panel: #131b17;
+  --arc-green: #b8d8bf;
+  --arc-text: #e1e9e2;
+  --arc-muted: #a1b0a5;
+  --arc-border: #34453b;
+  font-size: 14px;
+  background: radial-gradient(ellipse at 10% 0%, #22352a80, transparent 46rem), var(--arc-bg);
+}
+.archive-header { padding-block: 30px; background: linear-gradient(115deg,#253c2d65,#111915bf); }
+.archive-header h1 { font-size: clamp(23px,3.1vw,40px); letter-spacing: -.035em; line-height: 1.16; color: #e2f3e5; font-weight: 650; }
+.archive-eyebrow, .archive-small, .archive-header-state { font-size: 12px; }
+.archive-commands { position: relative; background: #151f19cc; backdrop-filter: blur(18px); box-shadow: inset 0 1px #ffffff0b; font-size: 12px; }
+.archive-commands button, .archive-commands a { padding: 9px 4px; min-height: 40px; display: inline-flex; align-items: center; }
+.archive-query { gap: 12px; background: #0a100d94; }
+.archive-query label { font-size: 13px; }
+.archive-query input { padding: 12px; border: 1px solid #40584a; background: #0a110d; font-size: 15px; }
+.archive-query button, .archive-primary-command { color: #e8f5ea !important; background: #31503a !important; border: 1px solid #56755d !important; font-size: 14px !important; font-weight: 600; padding: 10px 18px !important; text-align: center; }
+.archive-query button:hover, .archive-primary-command:hover { background: #406348 !important; }
+.archive-categories { background: #152019cc; }
+.archive-categories button { font-size: 12px; padding: 16px; }
+.archive-sidebar { background: #111b15bb; }
+.archive-sidebar nav { gap: 2px; }
+.archive-sidebar button { font-size: 13px; padding: 9px 10px; min-height: 39px; }
+.archive-shell summary { font-size: 13px; min-height: 36px; line-height: 28px; }
+.archive-feed-heading h2 { font-size: clamp(23px, 2.8vw, 34px); font-weight: 650; letter-spacing: -.035em; text-transform: none; color: #e9f3e9; }
+.archive-feed { max-width: 1080px; }
+.archive-entry { padding: 30px 0 36px; }
+.archive-entry h3 { font-family: system-ui, sans-serif; font-size: clamp(21px,2vw,29px); letter-spacing: -.025em; color: #edf2ec; line-height: 1.3; font-weight: 650; margin-top: 16px; }
+.archive-markdown { color: #dde5df; font: 16px/1.75 system-ui,-apple-system,sans-serif; }
+.archive-file { font-size: 14px; align-items: center; padding: 12px 0; }
+.archive-file small { font-size: 12px; margin-top: 4px; }
+.archive-file a { display: inline-block; margin-right: 12px; padding: 8px 0; }
+.archive-entry-actions { font-size: 12px; }
+.archive-entry-actions button { padding: 9px 0; }
+.archive-entry-actions select { font-size: 12px; min-height: 40px; }
+.archive-title-field { display: grid; gap: 7px; font-size: 13px; color: var(--arc-muted); margin: 14px 0; }
+.archive-title-field input { font-size: 16px; color: #fff; }
+.archive-composer { border-color: #4c6655; background: linear-gradient(140deg, #1b2b20bb, #111a15); }
+.archive-composer h2 { font-size: 18px; color: #e2f3e5; }
+.archive-metadata label { font-size: 13px; }
+.archive-shell input, .archive-shell textarea, .archive-shell select { min-height: 40px; }
+.archive-gate-index { color: #83a48b; opacity: .62; }
+.archive-gate h2 { color: #edfaee; letter-spacing: -.025em; }
+.archive-gate section { min-width: 0; }
+.archive-options { border-color: #496650; gap: 5px; }
+.archive-options button { padding: 12px 8px; border-bottom: 1px solid #33443a; min-height: 47px; font-size: 14px; }
+.archive-options button:last-child { border-bottom: none; }
+.archive-options span { font-size: 13px; color: #c8dec9; }
+.archive-status { background: #101b14e8; backdrop-filter: blur(16px); font-size: 11px; color: #bacbbd; }
+.archive-pagination { font-size: 12px; }
+.archive-empty > p:first-child { font-size: 22px; color: #e3f1e5; letter-spacing: -.02em; text-transform: none; }
+@media (max-width: 760px) {
+  .archive-shell { font-size: 14px; }
+  .archive-header { flex-direction: column; gap: 4px; padding: 22px 18px 18px; }
+  .archive-header h1 { font-size: clamp(23px,6vw,32px); }
+  .archive-header .archive-muted, .archive-header-state { font-size: 12px; }
+  .archive-header-state { display: block; text-align: left; }
+  .archive-header-state br, .archive-header-state .archive-muted { display: none; }
+  .archive-commands { gap: 6px 14px; padding: 8px 16px; font-size: 11px; }
+  .archive-commands button:last-child { margin-left: 0; }
+  .archive-query { display: grid; grid-template-columns: minmax(0,1fr) auto; padding: 14px 16px; gap: 8px; }
+  .archive-query label { grid-column: 1/-1; }
+  .archive-query input { min-width: 0; width: 100%; font-size: 16px; }
+  .archive-query button { font-size: 13px !important; min-height: 44px; padding: 9px 12px !important; margin: 0; }
+  .archive-categories button { min-height: 44px; padding: 12px; }
+  .archive-sidebar { padding: 9px 16px; }
+  .archive-sidebar nav { max-height: 40dvh; }
+  .archive-sidebar button { min-height: 44px; font-size: 13px; }
+  .archive-feed-heading { flex-wrap: wrap; }
+  .archive-feed { padding: 22px 16px; }
+  .archive-feed-heading h2 { font-size: 23px; }
+  .archive-markdown { font-size: 16px; }
+  .archive-file, .archive-file > span { min-width: 0; }
+  .archive-file a { padding: 10px 7px; margin: 0; min-height: 44px; }
+  .archive-entry-actions button, .archive-pagination button { min-height: 44px; }
+  .archive-status { font-size: 10px; }
+  .archive-shell input, .archive-shell textarea, .archive-shell select { font-size: 16px; }
+  .archive-options button { font-size: 14px; min-height: 48px; }
+  .archive-gate { padding: 26px 18px 70px; }
+  .archive-gate h2 { font-size: 26px; }
+  .archive-boot pre { min-height: 320px; font-size: 12px; }
+}
+
+/* Keep the retrieval surface visible earlier, especially on small screens. */
+.archive-header { padding-block: 18px; }
+.archive-header p { margin: 5px 0; }
+.archive-header h1 { margin: 7px 0; }
+.archive-commands { padding-block: 4px; }
+.archive-query { padding-block: 12px; }
+.archive-feed-heading { padding-bottom: 8px; }
+.archive-feed-heading p { margin: 5px 0; }
+.archive-filters { padding-block: 5px; margin-bottom: 0; }
+.archive-shell textarea { min-height: 160px; }
+.archive-shell .archive-metadata textarea { min-height: 100px; }
+@media (max-width: 760px) {
+  .archive-header { padding: 16px 16px 13px; gap: 5px; }
+  .archive-header > div:first-child > p.archive-muted { display: none; }
+  .archive-header h1 { font-size: clamp(22px, 5.7vw, 30px); margin: 5px 0; }
+  .archive-header .archive-eyebrow { font-size: 10px; letter-spacing: .11em; }
+  .archive-header-state { font-size: 11px; line-height: 1.5; }
+  .archive-commands { flex-wrap: nowrap; overflow-x: auto; gap: 15px; padding: 2px 16px; scrollbar-width: thin; }
+  .archive-commands > * { flex: 0 0 auto; white-space: nowrap; min-height: 44px !important; }
+  .archive-query { padding: 10px 16px; gap: 5px; }
+  .archive-query input { padding: 10px; min-height: 46px; }
+  .archive-feed { padding: 17px 16px 35px; }
+  .archive-feed-heading { gap: 9px; }
+  .archive-feed-heading h2 { font-size: 21px; margin: 4px 0; }
+  .archive-feed-heading .archive-eyebrow { font-size: 10px; }
+  .archive-sidebar { padding-block: 4px; }
+  .archive-entry { padding-top: 17px; }
+  .archive-title-field input { font-size: 16px; }
+}

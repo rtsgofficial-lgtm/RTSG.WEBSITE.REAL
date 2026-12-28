@@ -15,7 +15,7 @@ import {
   verifyCode,
 } from "./access";
 import { searchQuery } from "./router";
-import { safeFile, privateStorage } from "./storage";
+import { safeFile, privateStorage, archiveStorageConfigured } from "./storage";
 import type { TrpcContext } from "../_core/context";
 vi.mock("../db", () => ({ getDb: vi.fn() }));
 // Exercise the underlying archive functionality independently of the temporary release lock.
@@ -299,9 +299,27 @@ describe("archive inputs and seed", () => {
     expect(() => privateStorage()).toThrow();
     vi.unstubAllEnvs();
   });
+  it("requires dedicated credentials and never falls back to public keys", () => {
+    vi.stubEnv("ARCHIVE_R2_BUCKET_NAME", "archive-test");
+    vi.stubEnv("R2_BUCKET_NAME", "public-test");
+    vi.stubEnv("R2_ACCOUNT_ID", "account");
+    vi.stubEnv("R2_ACCESS_KEY_ID", "public");
+    vi.stubEnv("R2_SECRET_ACCESS_KEY", "public");
+    vi.stubEnv("ARCHIVE_R2_ACCESS_KEY_ID", "");
+    vi.stubEnv("ARCHIVE_R2_SECRET_ACCESS_KEY", "");
+    expect(archiveStorageConfigured()).toBe(false);
+    vi.stubEnv("ARCHIVE_R2_ACCESS_KEY_ID", "archive");
+    expect(archiveStorageConfigured()).toBe(false);
+    vi.stubEnv("ARCHIVE_R2_SECRET_ACCESS_KEY", "archive");
+    expect(archiveStorageConfigured()).toBe(true);
+    expect(privateStorage().bucket).toBe("archive-test");
+    vi.unstubAllEnvs();
+  });
   it("rejects executable files, mismatched signatures, and path traversal", () => {
     expect(() => safeFile("evil.html", Buffer.from("<script>"))).toThrow();
     expect(() => safeFile("fake.pdf", Buffer.from("not a pdf"))).toThrow();
+    expect(() => safeFile("invalid.txt", Buffer.from([0xff, 0xfe]))).toThrow();
+    expect(() => safeFile("binary.txt", Buffer.from([0x01, 0x02]))).toThrow();
     expect(safeFile("../../notes.txt", Buffer.from("notes")).name).not.toMatch(
       /[/\\]/
     );

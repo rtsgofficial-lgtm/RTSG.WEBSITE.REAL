@@ -5,7 +5,8 @@ import {
 } from "@/components/TurnstileWidget";
 import { trpc } from "@/lib/trpc";
 import { Lock, Mail, User } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { NEWS_COMMENT_EMAIL_KEY, newsDiscussionReturnPath } from "@shared/newsDiscussion";
 import { toast } from "sonner";
 import { useLocation } from "wouter";
 
@@ -15,10 +16,19 @@ export default function Login() {
 
   const loginParams = new URLSearchParams(window.location.search);
   const returnPath = loginParams.get("next");
-  const destination = returnPath?.startsWith("/archive") && !returnPath.startsWith("//") ? returnPath : "/";
+  const newsReturn = newsDiscussionReturnPath(returnPath, window.location.hostname === "news.rtsg.org");
+  const destination = newsReturn ?? (returnPath?.startsWith("/archive") && !returnPath.startsWith("//") && !returnPath.includes("\\") ? returnPath : "/");
   const [mode, setMode] = useState<"login" | "register">(loginParams.get("mode") === "register" ? "register" : "login");
   const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(() => {
+    if (!newsReturn) return "";
+    try { return sessionStorage.getItem(NEWS_COMMENT_EMAIL_KEY) ?? ""; }
+    catch { return ""; }
+  });
+  useEffect(() => {
+    if (!newsReturn) return;
+    try { sessionStorage.removeItem(NEWS_COMMENT_EMAIL_KEY); } catch { /* Storage may be unavailable. */ }
+  }, [newsReturn]);
   const [password, setPassword] = useState("");
   const [turnstileToken, setTurnstileToken] = useState("");
   const turnstileRef = useRef<TurnstileWidgetHandle | null>(null);
@@ -78,7 +88,7 @@ export default function Login() {
           <p className="text-sm text-muted-foreground mt-1">
             {mode === "login"
               ? "Sign in to publish, comment, and manage your profile."
-              : "Create an RTSG account."}
+              : newsReturn ? "Create an RTSG account to join the News discussion." : "Create an RTSG account."}
           </p>
         </div>
 

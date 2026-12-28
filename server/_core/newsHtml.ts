@@ -99,10 +99,12 @@ export function publicNewsArticle<
     content: string;
     coverImageUrl?: string | null;
     authorXUrl?: string | null;
+    viewCount?: number;
   },
 >(article: T) {
+  const { viewCount: _privateViewCount, ...publicFields } = article;
   return {
-    ...article,
+    ...publicFields,
     content: sanitizeNewsHtml(article.content),
     coverImageUrl: safeNewsUrl(article.coverImageUrl, true) ?? null,
     authorXUrl: safeNewsUrl(article.authorXUrl, true) ?? null,

@@ -7,6 +7,14 @@ import { toast } from "sonner";
 
 export default function ArchiveAdmin() {
   const utils = trpc.useUtils();
+  const storageTest = trpc.archive.verifyStorage.useMutation();
+  const billingTest = trpc.archive.verifyBilling.useMutation();
+  const readiness = trpc.archive.readiness.useQuery(undefined, { refetchOnWindowFocus: false });
+  const queue = trpc.archive.indexQueue.useQuery(undefined, { refetchInterval: 30000 });
+  const retry = trpc.archive.retryIndex.useMutation({
+    onSuccess: () => { queue.refetch(); toast.success("Attachment queued for indexing"); },
+    onError: e => toast.error(e.message),
+  });
   const policy = trpc.archive.policy.useQuery();
   const [code, setCode] = useState("");
   const [page, setPage] = useState(0);
@@ -45,10 +53,43 @@ export default function ArchiveAdmin() {
   const [auditPage, setAuditPage] = useState(0);
   const logs = trpc.archive.audit.useQuery({ page: auditPage });
   return (
-    <section className="p-4 rounded-xl bg-white/5 border border-white/10 space-y-5">
+    <section className="archive-admin-panel space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="text-xl font-semibold text-foreground">Sources Archive</h3>
+          <p className="text-sm text-muted-foreground">Access, processing, directories and audit history.</p>
+        </div>
+        <span className="archive-admin-state">{readiness.data ? readiness.data.publicLocked ? "Publicly locked" : "Publicly available" : "Checking status…"}</span>
+      </div>
+      <div className="archive-admin-health" aria-label="Archive readiness">
+        {([
+          ["Private R2 configuration", readiness.data?.storageConfigured],
+          ["Stripe configuration", readiness.data?.billingConfigured],
+          ["PDF text extraction", readiness.data?.pdf],
+          ["Word text extraction", readiness.data?.python],
+          ["OCR runtime", readiness.data?.raster && readiness.data?.ocr],
+          ["Indexing worker", readiness.data?.workerEnabled],
+        ] as const).map(([label, value]) => (
+          <div key={label}><span>{label}</span><strong className={value ? "is-ready" : ""}>{value === undefined ? "Checking" : value ? "Ready" : "Not ready"}</strong></div>
+        ))}
+      </div>
+      <p className="text-sm text-muted-foreground">Storage and billing indicators check configuration only; live connection and payment tests are required before release. {readiness.data?.ocrEnabled ? "OCR is enabled." : "OCR is disabled."}</p>
+      {readiness.error && <p role="alert" className="text-sm text-red-300">Readiness unavailable. {readiness.error.message}</p>}
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" onClick={() => { readiness.refetch(); queue.refetch(); }}>Refresh status</Button>
+        <Button size="sm" variant="outline" disabled={!readiness.data?.storageConfigured || storageTest.isPending} onClick={() => storageTest.mutate()}>{storageTest.isPending ? "Testing…" : "Test private storage"}</Button>
+        <Button size="sm" variant="outline" disabled={!readiness.data?.billingConfigured || billingTest.isPending} onClick={() => billingTest.mutate()}>{billingTest.isPending ? "Testing…" : "Check Stripe price"}</Button>
+      </div>
+      {storageTest.data && <p role="status" className="text-sm">
+        Write {storageTest.data.uploaded ? "passed" : "failed"} · Signed read {storageTest.data.signedRead ? "passed" : "failed"} · Anonymous request {storageTest.data.anonymousBlocked ? "blocked" : "not verified"} · Probe cleanup {storageTest.data.cleanup ? "passed" : "not verified"}
+      </p>}
+      {storageTest.error && <p role="alert" className="text-sm text-red-300">{storageTest.error.message}</p>}
+      {billingTest.data && <p role="status" className="text-sm">Stripe price: {billingTest.data.valid ? "Valid $5 USD/month" : "Not verified"} · {billingTest.data.mode} mode. No charge made.</p>}
+      {billingTest.error && <p role="alert">{billingTest.error.message}</p>}
+      <hr className="border-white/10" />
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h3 className="font-semibold">Sources Archive — Code Access</h3>
+          <h3 className="font-semibold">Code access</h3>
           <p className="text-sm text-muted-foreground">
             Turning this off blocks new redemptions and access through all
             existing code grants. Subscriptions and staff access continue.
@@ -72,7 +113,7 @@ export default function ArchiveAdmin() {
         {policy.data?.configured ? "Configured" : "Not configured"}
       </p>
       <form
-        className="flex gap-2"
+        className="flex flex-wrap sm:flex-nowrap gap-2"
         onSubmit={e => {
           e.preventDefault();
           update.mutate({
@@ -108,7 +149,7 @@ export default function ArchiveAdmin() {
       {grants.data?.map(g => (
         <div
           key={g.userId}
-          className="flex justify-between gap-3 text-sm border-b border-white/10 pb-2"
+          className="flex flex-wrap items-center justify-between gap-3 text-sm border-b border-white/10 pb-2"
         >
           <span>
             {g.name || `User #${g.userId}`} · {g.email} ·{" "}
@@ -235,8 +276,22 @@ export default function ArchiveAdmin() {
           Save directory
         </Button>
       </form>
+      <hr className="border-white/10" />
+      <h4 className="font-semibold">Search indexing queue</h4>
+      <p className="text-sm text-muted-foreground">Attached files only. Retry unsuccessful extraction after the required tool is enabled. While locked, jobs wait for release.</p>
+      {queue.error && <p role="alert">{queue.error.message}</p>}
+      <div className="archive-admin-health">
+        {(queue.data?.counts || []).map(c => <div key={c.status}><span>{c.status.replaceAll("-", " ")}</span><strong>{c.count}</strong></div>)}
+        {queue.data?.counts.length === 0 && <p className="text-sm text-muted-foreground p-3">No files awaiting indexing.</p>}
+      </div>
+      {queue.data?.files.map(f => (
+        <div key={f.id} className="archive-admin-file">
+          <div><strong>{f.filename}</strong><p className="text-sm text-muted-foreground">Entry #{f.entryId} · {f.status.replaceAll("-", " ")}</p></div>
+          {f.status.startsWith("not-indexed") && <Button variant="outline" size="sm" disabled={retry.isPending} onClick={() => retry.mutate({ id: f.id })}>Retry</Button>}
+        </div>
+      ))}
       <a href="/archive" className="text-primary underline text-sm">
-        Open Sources Archive
+        {readiness.data?.publicLocked ? "View public lock page" : "Open Sources Archive"}
       </a>
       <details>
         <summary>Archive audit trail</summary>

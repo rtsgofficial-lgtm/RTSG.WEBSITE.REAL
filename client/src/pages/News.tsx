@@ -9,9 +9,11 @@ import {
   type NewsCategory,
 } from "@shared/newsCategories";
 import { createNewsArticlePath } from "@shared/newsSlugs";
+import { resolveNewsPlacements } from "@shared/newsPlacements";
 import {
   ArrowUpRight,
   Clock,
+  MessageSquare,
   LogIn,
   LogOut,
   PenLine,
@@ -43,6 +45,7 @@ type NewsArticleSummary = {
   authorName: string;
   createdAt: string | Date;
   publishedAt?: string | Date | null;
+  commentCount?: number | null;
 };
 
 const NEWS_HERO_VIDEO_SRC = "/media/news-hero-smoke.mov";
@@ -256,7 +259,7 @@ function NewsMasthead({
   );
 }
 
-function HeroFeaturedArticle({
+function HeroBreakingArticle({
   article,
   isLoading,
 }: {
@@ -267,7 +270,7 @@ function HeroFeaturedArticle({
     return (
       <div className="news-hero-featured">
         <div className="news-hero-featured-top">
-          <span className="news-hero-featured-label">Featured Article</span>
+          <span className="news-hero-featured-label">Breaking</span>
         </div>
         <p className="news-hero-featured-empty" role="status">
           {isLoading ? "Loading article…" : "No published articles yet."}
@@ -280,7 +283,7 @@ function HeroFeaturedArticle({
     <Link
       href={articleHref(article)}
       className="news-hero-featured"
-      aria-label={`Featured article: ${article.title}`}
+      aria-label={`Breaking article: ${article.title}`}
     >
       {article.coverImageUrl && (
         <img
@@ -291,7 +294,7 @@ function HeroFeaturedArticle({
         />
       )}
       <div className="news-hero-featured-top">
-        <span className="news-hero-featured-label">Featured Article</span>
+        <span className="news-hero-featured-label">Breaking</span>
         <ArrowUpRight aria-hidden="true" className="news-hero-featured-arrow" />
       </div>
       <div className="news-hero-featured-copy">
@@ -326,7 +329,7 @@ function NewsHero({
       <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(90deg,rgba(0,0,0,0.86),rgba(0,0,0,0.24)_52%,rgba(0,0,0,0.62))]" />
       <NewsWorldClock />
       <div className="news-hero-content">
-        <HeroFeaturedArticle article={article} isLoading={isLoading} />
+        <HeroBreakingArticle article={article} isLoading={isLoading} />
         <div className="news-hero-motto">
           <img
             src={RTSG_LOGO_SRC}
@@ -408,11 +411,17 @@ function FeaturedSection({ article }: { article: NewsArticleSummary | null }) {
   );
 }
 
+function NewsCommentCount({ count }: { count?: number | null }) {
+  if (count == null) return null;
+  return <span className="inline-flex items-center gap-1.5 text-[#f6f1ea]/75 text-xs font-semibold tracking-normal normal-case"><MessageSquare size={13} aria-hidden="true" /> {count.toLocaleString()} {count === 1 ? "comment" : "comments"}</span>;
+}
+
 function ArticleMeta({ article }: { article: NewsArticleSummary }) {
   return (
     <div className="flex flex-wrap gap-4 border-t border-[#3b0b16] pt-3 text-xs font-semibold uppercase tracking-[0.1em] text-[#f6f1ea]/50">
       <span>{article.authorName || "RTSG News"}</span>
       <span>{formatDate(article.publishedAt ?? article.createdAt)}</span>
+      <NewsCommentCount count={article.commentCount} />
     </div>
   );
 }
@@ -480,6 +489,7 @@ function NewsArticleGrid({
             )}
             <div className="mt-4 flex items-center justify-between border-t border-[#3b0b16] pt-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#f6f1ea]/48">
               <span>{formatDate(article.publishedAt ?? article.createdAt)}</span>
+              <NewsCommentCount count={article.commentCount} />
             </div>
           </article>
         </Link>
@@ -514,18 +524,21 @@ function ListingHeader({
 
 export default function News() {
   const { data: featuredNewsArticle, isLoading: isFeaturedLoading } = trpc.news.getFeatured.useQuery();
+  const { data: breakingNewsArticle, isLoading: isBreakingLoading } = trpc.news.getBreaking.useQuery();
   const { data: latestArticles, isLoading } = trpc.news.list.useQuery({
     limit: 9,
   });
 
-  const featuredArticle = featuredNewsArticle ?? latestArticles?.[0] ?? null;
+  const { breaking: breakingArticle, featured: featuredArticle } = resolveNewsPlacements<NewsArticleSummary>(
+    latestArticles ?? [], breakingNewsArticle, featuredNewsArticle
+  );
   const latest =
     latestArticles?.filter(article => article.id !== featuredArticle?.id) ?? [];
 
   return (
     <div className="min-h-screen bg-[#050506] text-[#f6f1ea]">
       <NewsMasthead />
-      <NewsHero article={featuredArticle} isLoading={isFeaturedLoading || isLoading} />
+      <NewsHero article={breakingArticle} isLoading={isBreakingLoading || isFeaturedLoading || isLoading} />
       <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
         <FeaturedSection article={featuredArticle} />
         <section className="py-9">

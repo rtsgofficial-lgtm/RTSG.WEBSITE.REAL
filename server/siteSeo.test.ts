@@ -10,7 +10,7 @@ import { parse } from "parse5";
 
 const db = vi.hoisted(() => ({
   getArticleById: vi.fn(), getArticles: vi.fn(), getNewsArticleById: vi.fn(),
-  getNewsArticles: vi.fn(), getFeaturedNewsArticle: vi.fn(), getNewsSitemapEntries: vi.fn(),
+  getNewsArticles: vi.fn(), getFeaturedNewsArticle: vi.fn(), getBreakingNewsArticle: vi.fn(), getNewsSitemapEntries: vi.fn(),
   isUnderConstruction: vi.fn(), getPageBySlug: vi.fn(), getPdfResources: vi.fn(),
 }));
 vi.mock("./db", () => db);

@@ -192,6 +192,20 @@ export const newsArticles = mysqlTable("news_articles", {
 });
 
 /**
+ * News discussions are separate from community articles (their IDs overlap).
+ */
+export const newsComments = mysqlTable("news_comments", {
+  id: int("id").autoincrement().primaryKey(),
+  articleId: int("articleId").notNull().references(() => newsArticles.id, { onDelete: "cascade" }),
+  authorId: int("authorId").notNull(),
+  content: text("content").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, table => [
+  index("news_comments_article_created_idx").on(table.articleId, table.createdAt, table.id),
+  index("news_comments_author_idx").on(table.authorId),
+]);
+
+/**
  * Comments on articles (replaces forum posts).
  */
 export const comments = mysqlTable("comments", {

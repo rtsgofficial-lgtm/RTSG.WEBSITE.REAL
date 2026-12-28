@@ -217,14 +217,17 @@ function Composer({
       }}
     >
       <div className="archive-row">
-        <h2>OPERATOR INPUT TERMINAL</h2>
+        <h2>Add or edit source</h2>
         <button onClick={onDone} disabled={uploading || save.isPending}>
           [ CLOSE ]
         </button>
       </div>
+      <label className="archive-title-field">Document title
+        <input value={title} onChange={e => setTitle(e.target.value)} maxLength={300} placeholder="Source title" />
+      </label>
       <textarea
         aria-label="Archive transmission"
-        placeholder="> Enter archive transmission… Markdown supported. Drop files or paste images here."
+        placeholder="Write a note or paste source text. Markdown supported."
         value={body}
         maxLength={60000}
         onChange={e => setBody(e.target.value)}
@@ -243,16 +246,8 @@ function Composer({
         }}
       />
       <details open={!!initial}>
-        <summary>OPTIONAL METADATA</summary>
+        <summary>Source metadata</summary>
         <div className="archive-metadata">
-          <label>
-            Title
-            <input
-              value={title}
-              onChange={e => setTitle(e.target.value)}
-              maxLength={300}
-            />
-          </label>
           <label>
             Author / institution
             <input
@@ -330,7 +325,7 @@ function Composer({
             disabled={uploading || files.length >= 10}
             onClick={() => input.current?.click()}
           >
-            [ + ATTACH FILE ]
+            + Attach file
           </button>{" "}
           <button onClick={() => setPreview(!preview)}>
             [ {preview ? "HIDE PREVIEW" : "MARKDOWN PREVIEW"} ]
@@ -343,7 +338,7 @@ function Composer({
           }
           onClick={submit}
         >
-          {save.isPending ? "TRANSMITTING…" : "[ TRANSMIT ENTRY ↵ ]"}
+          {save.isPending ? "TRANSMITTING…" : "Save source ↵"}
         </button>
       </div>
       {preview && (
@@ -375,7 +370,7 @@ export default function Archive() {
     setBooted(true);
   }).current;
   const [crt, setCrt] = useState(
-    () => localStorage.getItem("archive-crt") !== "off"
+    () => localStorage.getItem("archive-crt") === "on"
   );
   const [code, setCode] = useState("");
   const [showCode, setShowCode] = useState(false);
@@ -386,8 +381,9 @@ export default function Archive() {
     refetchOnWindowFocus: true,
   });
   const utils = trpc.useUtils();
+  const cleared = !!user && status.data?.userId === user.id && !!status.data.allowed;
   const directories = trpc.archive.directories.useQuery(undefined, {
-    enabled: !!status.data?.allowed,
+    enabled: cleared,
     retry: false,
   });
   const [query, setQuery] = useState(params.get("q") || "");
@@ -419,7 +415,7 @@ export default function Archive() {
       archived: params.get("archived") === "1",
       page,
     },
-    { enabled: !!status.data?.allowed, retry: false }
+    { enabled: cleared, retry: false }
   );
   const redeem = trpc.archive.redeem.useMutation({
     onSuccess: () => {
@@ -474,11 +470,15 @@ export default function Archive() {
     };
   }, []);
   useEffect(() => {
-    if (!status.data?.allowed) {
+    if (!cleared) {
       setCompose(false);
       setEditing(undefined);
+      utils.archive.entries.reset();
+      utils.archive.directories.reset();
     }
-  }, [status.data?.allowed]);
+  }, [cleared]);
+  useEffect(() => { status.refetch(); }, [user?.id]);
+  const [directoryOpen, setDirectoryOpen] = useState(() => !window.matchMedia("(max-width: 760px)").matches);
   const allDirs = directories.data || [];
   const categories = allDirs.filter(d => !d.parentId);
   const selectedDir = allDirs.find(d => d.id === dirId);
@@ -527,7 +527,7 @@ export default function Archive() {
             </div>
             <div className="archive-header-state">
               <span className="archive-dot" />{" "}
-              {status.data?.allowed
+              {cleared
                 ? "SESSION AUTHORIZED"
                 : "RESTRICTED ACCESS"}
               <br />
@@ -587,7 +587,7 @@ export default function Archive() {
                 ARCHIVE UNAVAILABLE: {status.error.message}{" "}
                 <button onClick={() => status.refetch()}>[ RETRY ]</button>
               </div>
-            ) : !status.data?.allowed ? (
+            ) : !cleared ? (
               <div className="archive-gate">
                 <div className="archive-gate-index" aria-hidden="true">
                   RESTRICTED
@@ -729,17 +729,17 @@ export default function Archive() {
                     });
                   }}
                 >
-                  <label htmlFor="archive-query">GLOBAL QUERY &gt;</label>
+                  <label htmlFor="archive-query">Search archive</label>
                   <input
                     id="archive-query"
                     ref={searchRef}
                     value={query}
                     onChange={e => setQuery(e.target.value)}
-                    placeholder='Search repository or "exact phrase"…'
+                    placeholder='Keywords or "exact phrase"…'
                     maxLength={300}
                   />
                   <kbd>⌘ / CTRL K</kbd>
-                  <button>[ EXECUTE ]</button>
+                  <button>Search</button>
                 </form>
                 <nav
                   className="archive-categories"
@@ -778,8 +778,8 @@ export default function Archive() {
                 )}
                 <div className="archive-workspace">
                   <aside className="archive-sidebar">
-                    <details open>
-                      <summary>DIRECTORY INDEX</summary>
+                    <details open={directoryOpen} onToggle={e => setDirectoryOpen(e.currentTarget.open)}>
+                      <summary>Browse directories</summary>
                       <p className="archive-small archive-muted">
                         {categoryName || "ALL REPOSITORIES"}
                       </p>
@@ -795,13 +795,14 @@ export default function Archive() {
                             <button
                               key={d.id}
                               aria-current={dirId === d.id ? "page" : undefined}
-                              onClick={() =>
+                              onClick={() => {
                                 change({
                                   directory: d.id,
                                   category: d.parentId,
                                   entry: null,
-                                })
-                              }
+                                });
+                                if (window.matchMedia("(max-width: 760px)").matches) setDirectoryOpen(false);
+                              }}
                             >
                               &gt; {d.name}
                               {d.archived ? " [A]" : ""}
@@ -814,7 +815,7 @@ export default function Archive() {
                     <div className="archive-feed-heading">
                       <div>
                         <p className="archive-eyebrow">
-                          DOCUMENT RETRIEVAL SYSTEM
+                          Research collection
                         </p>
                         <h2>
                           {entryId
@@ -828,7 +829,7 @@ export default function Archive() {
                             : "PERSISTENT RESEARCH RECORD"}
                         </p>
                       </div>
-                      {status.data.canManage &&
+                      {status.data?.canManage &&
                         dirId &&
                         !selectedDir?.archived && (
                           <button
@@ -838,40 +839,37 @@ export default function Archive() {
                               setCompose(!compose);
                             }}
                           >
-                            [ + TRANSMIT ]
+                            + Add source
                           </button>
                         )}
                     </div>
                     <details className="archive-filters">
-                      <summary>QUERY FILTERS / SORT</summary>
-                      <div className="archive-metadata">
+                      <summary>Search filters & sorting</summary>
+                      <form className="archive-metadata" key={search}
+                        onSubmit={e => {
+                          e.preventDefault();
+                          const data = new FormData(e.currentTarget);
+                          const value = (key: string) => String(data.get(key) || "").trim() || null;
+                          change({ tag: value("tag"), author: value("author"), type: value("type"), sort: value("sort"), from: value("from"), to: value("to"), archived: value("archived"), entry: null });
+                        }}>
                         <label>
                           Tags
                           <input
                             defaultValue={params.get("tag") || ""}
-                            key={`tag${search}`}
-                            onBlur={e =>
-                              change({ tag: e.target.value || null })
-                            }
+                            name="tag" maxLength={48}
                           />
                         </label>
                         <label>
                           Source author
                           <input
                             defaultValue={params.get("author") || ""}
-                            key={`author${search}`}
-                            onBlur={e =>
-                              change({ author: e.target.value || null })
-                            }
+                            name="author" maxLength={300}
                           />
                         </label>
                         <label>
                           File type
                           <select
-                            value={params.get("type") || ""}
-                            onChange={e =>
-                              change({ type: e.target.value || null })
-                            }
+                            name="type" defaultValue={params.get("type") || ""}
                           >
                             <option value="">Any file type</option>
                             <option value="application/pdf">PDF</option>
@@ -890,8 +888,7 @@ export default function Archive() {
                         <label>
                           Order
                           <select
-                            value={sort}
-                            onChange={e => change({ sort: e.target.value })}
+                            name="sort" defaultValue={sort}
                           >
                             <option value="newest">Newest first</option>
                             <option value="oldest">Oldest first</option>
@@ -902,39 +899,32 @@ export default function Archive() {
                           Added from
                           <input
                             type="date"
-                            value={params.get("from") || ""}
-                            onChange={e =>
-                              change({ from: e.target.value || null })
-                            }
+                            name="from" defaultValue={params.get("from") || ""}
                           />
                         </label>
                         <label>
                           Added through
                           <input
                             type="date"
-                            value={params.get("to") || ""}
-                            onChange={e =>
-                              change({ to: e.target.value || null })
-                            }
+                            name="to" defaultValue={params.get("to") || ""}
                           />
                         </label>
-                        {status.data.canManage && (
+                        {status.data?.canManage && (
                           <label>
                             <input
                               type="checkbox"
-                              checked={params.get("archived") === "1"}
-                              onChange={e =>
-                                change({
-                                  archived: e.target.checked ? "1" : null,
-                                })
-                              }
+                              name="archived" value="1" defaultChecked={params.get("archived") === "1"}
                             />{" "}
                             Show archived entries
                           </label>
                         )}
-                      </div>
+                        <div className="archive-wide archive-row archive-wrap">
+                          <button type="button" onClick={() => change({tag:null,author:null,type:null,sort:null,from:null,to:null,archived:null})}>Clear filters</button>
+                          <button className="archive-primary-command" type="submit">Apply filters</button>
+                        </div>
+                      </form>
                     </details>
-                    {(compose || editing) && status.data.canManage && (
+                    {(compose || editing) && status.data?.canManage && (
                       <Composer
                         key={editing?.id || `new-${dirId}`}
                         directoryId={editing?.directoryId || dirId!}
@@ -958,10 +948,10 @@ export default function Archive() {
                       </p>
                     ) : entries.data?.items.length === 0 ? (
                       <div className="archive-empty">
-                        <p>NO RECORDS FOUND_</p>
+                        <p>No sources found</p>
                         <p className="archive-muted">
-                          {status.data.canManage
-                            ? "Choose a directory to transmit the first entry, or adjust your query."
+                          {status.data?.canManage
+                            ? "Choose a directory to add the first source, or adjust your search."
                             : "This directory has no matching records. Try another directory or adjust your query."}
                         </p>
                       </div>
@@ -1059,10 +1049,14 @@ export default function Archive() {
                                       {(file.bytes / 1024 / 1024).toFixed(2)} MB
                                       ·{" "}
                                       {file.indexStatus === "indexed"
-                                        ? "TEXT INDEXED"
-                                        : file.indexStatus === "queued"
-                                          ? "INDEX PENDING"
-                                          : "FULL TEXT NOT INDEXED"}
+                                        ? "Text indexed"
+                                        : file.indexStatus === "indexed-ocr"
+                                          ? "OCR indexed"
+                                          : file.indexStatus === "indexed-ocr-partial"
+                                            ? "OCR indexed (partial)"
+                                            : file.indexStatus === "queued"
+                                              ? "Index pending"
+                                              : "Full text not indexed"}
                                     </small>
                                   </span>
                                   <span>
@@ -1077,11 +1071,11 @@ export default function Archive() {
                                         target="_blank"
                                         rel="noopener noreferrer"
                                       >
-                                        [ OPEN ]{" "}
+                                        Preview{" "}
                                       </a>
                                     )}
                                     <a href={`/api/archive/files/${file.id}`}>
-                                      [ DOWNLOAD ]
+                                      Download
                                     </a>
                                   </span>
                                 </div>
@@ -1104,7 +1098,7 @@ export default function Archive() {
                             >
                               [ COPY REFERENCE ]
                             </button>
-                            {status.data.canManage && (
+                            {status.data?.canManage && (
                               <>
                                 <button
                                   onClick={() => {
@@ -1217,12 +1211,12 @@ export default function Archive() {
               CLEARANCE:{" "}
               {status.data?.canManage
                 ? user?.role.toUpperCase()
-                : status.data?.allowed
+                : cleared
                   ? "RESEARCHER"
                   : "NONE"}
             </span>
             <span>
-              {status.data?.allowed ? directoryName : "AWAITING AUTHORIZATION"}
+              {cleared ? directoryName : "AWAITING AUTHORIZATION"}
             </span>
             <span>RTSG / ARCHIVE-01</span>
           </footer>

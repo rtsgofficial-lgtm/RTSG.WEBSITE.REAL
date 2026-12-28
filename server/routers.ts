@@ -1431,18 +1431,31 @@ export const appRouter = router({
           validateAdminToken(
             ctx.req.headers["x-admin-token"] as string | undefined
           );
-        return db.getNewsArticles({
+        const articles = await db.getNewsArticles({
           limit: input?.limit ?? 50,
           offset: input?.offset ?? 0,
           searchQuery: input?.searchQuery,
           category: input?.category,
-          includeUnpublished: Boolean(
-            input?.includeUnpublished && canSeeUnpublished
-          ),
+          includeUnpublished: Boolean(input?.includeUnpublished && canSeeUnpublished),
         });
+        return articles.map(article => publicNewsArticle(article));
+      }),
+    adminList: dashboardProcedure
+      .input(z.object({ limit: z.number().int().min(1).max(100).default(100), offset: z.number().int().nonnegative().default(0) }).optional())
+      .query(async ({ input }) => {
+        const [articles, breakingId] = await Promise.all([
+          db.getNewsArticles({ includeUnpublished: true, limit: input?.limit ?? 100, offset: input?.offset ?? 0 }),
+          db.getBreakingNewsArticleId(),
+        ]);
+        return articles.map(article => ({ ...article, isBreaking: article.id === breakingId && article.status === "published" && article.isPublished }));
       }),
     getFeatured: publicProcedure.query(async () => {
-      return (await db.getFeaturedNewsArticle()) ?? null;
+      const article = await db.getFeaturedNewsArticle();
+      return article ? publicNewsArticle(article) : null;
+    }),
+    getBreaking: publicProcedure.query(async () => {
+      const article = await db.getBreakingNewsArticle();
+      return article?.isPublished && article.status === "published" ? publicNewsArticle(article) : null;
     }),
     featureOptions: dashboardProcedure.query(async () => db.getNewsFeatureOptions()),
     getById: publicProcedure
@@ -1460,8 +1473,57 @@ export const appRouter = router({
           );
         const includeUnpublished = Boolean(input.includeUnpublished && canSeeUnpublished);
         const article = await db.getNewsArticleById(input.id, includeUnpublished);
-        return article ? (includeUnpublished ? article : publicNewsArticle(article)) : null;
+        if (!article) return null;
+        if (includeUnpublished) {
+          const { viewCount: _privateViewCount, ...editorialFields } = article;
+          return editorialFields;
+        }
+        return publicNewsArticle(article);
       }),
+    recordView: publicProcedure
+      .input(z.object({ id: z.number().int().positive() }))
+      .mutation(async ({ input }) => {
+        await db.incrementNewsArticleView(input.id);
+        return { success: true };
+      }),
+    comments: router({
+      list: publicProcedure
+        .input(z.object({ articleId: z.number().int().positive(), offset: z.number().int().nonnegative().max(100000).default(0) }))
+        .query(async ({ input }) => {
+          const article = await db.getNewsArticleById(input.articleId);
+          if (!article) throw new TRPCError({ code: "NOT_FOUND", message: "News article not found" });
+          const rows = await db.getNewsComments(input.articleId, input.offset, 51);
+          return { items: rows.slice(0, 50), nextOffset: rows.length > 50 ? input.offset + 50 : null };
+        }),
+      create: protectedProcedure
+        .input(z.object({ articleId: z.number().int().positive(), content: z.string().trim().min(1).max(3000), turnstileToken: turnstileTokenSchema }))
+        .mutation(async ({ input, ctx }) => {
+          await verifyTurnstileToken(ctx, input.turnstileToken, "comment_create");
+          if (await db.isUserMuted(ctx.user.id)) throw new TRPCError({ code: "FORBIDDEN", message: "Your account is muted and cannot post comments." });
+          const article = await db.getNewsArticleById(input.articleId);
+          if (!article) throw new TRPCError({ code: "NOT_FOUND", message: "News article not found" });
+          await checkSpamAndAutoMute(ctx.user, "comment");
+          const id = await db.createNewsComment(input.articleId, ctx.user.id, input.content);
+          if (!id) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Unable to post comment." });
+          return { success: true };
+        }),
+      delete: publicProcedure
+        .input(z.object({ id: z.number().int().positive() }))
+        .mutation(async ({ input, ctx }) => {
+          const isStaff = ctx.user?.role === "admin" || ctx.user?.role === "moderator" ||
+            validateAdminToken(ctx.req.headers["x-admin-token"] as string | undefined);
+          if (!ctx.user && !isStaff) throw new TRPCError({ code: "UNAUTHORIZED" });
+          const comment = await db.getNewsCommentById(input.id);
+          if (!comment) throw new TRPCError({ code: "NOT_FOUND", message: "Comment not found" });
+          if (!isStaff && ctx.user?.id !== comment.authorId) throw new TRPCError({ code: "FORBIDDEN", message: "You can only delete your own comments." });
+          await db.deleteNewsComment(input.id);
+          if (isStaff) await logAdminAction(ctx, {
+            action: "news.comments.delete", targetType: "news_comment", targetId: input.id,
+            metadata: { articleId: comment.articleId, authorId: comment.authorId },
+          });
+          return { success: true };
+        }),
+    }),
     create: dashboardProcedure
       .input(
         z.object({
@@ -1478,6 +1540,7 @@ export const appRouter = router({
           authorXUrl: z.string().optional(),
           isPublished: z.boolean().optional().default(true),
           isFeatured: z.boolean().optional().default(false),
+          isBreaking: z.boolean().optional().default(false),
         })
       )
       .mutation(async ({ input, ctx }) => {
@@ -1503,6 +1566,9 @@ export const appRouter = router({
         if (!articleId) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
         if (input.isFeatured && status === "published") {
           await db.setFeaturedNewsArticle(articleId);
+        }
+        if (input.isBreaking && status === "published") {
+          await db.setBreakingNewsArticle(articleId);
         }
         const articleUrl = createNewsArticleUrl(
           ctx.req,
@@ -1646,6 +1712,29 @@ export const appRouter = router({
           metadata: { title: article.title },
         });
 
+        return { success: true };
+      }),
+    setBreaking: dashboardProcedure
+      .input(z.object({ id: z.number().int().positive().nullable() }))
+      .mutation(async ({ input, ctx }) => {
+        if (input.id === null) {
+          await db.setBreakingNewsArticle(null);
+          await logAdminAction(ctx, {
+            action: "news.clear_breaking", targetType: "news_article",
+            metadata: { mode: "latest" },
+          });
+          return { success: true };
+        }
+        const article = await db.getNewsArticleById(input.id, true);
+        if (!article) throw new TRPCError({ code: "NOT_FOUND", message: "News article not found" });
+        if (!article.isPublished || article.status !== "published") throw new TRPCError({
+          code: "BAD_REQUEST", message: "Only published news articles can be selected as breaking",
+        });
+        await db.setBreakingNewsArticle(input.id);
+        await logAdminAction(ctx, {
+          action: "news.set_breaking", targetType: "news_article", targetId: input.id,
+          metadata: { title: article.title },
+        });
         return { success: true };
       }),
     delete: dashboardProcedure

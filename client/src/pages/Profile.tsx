@@ -373,6 +373,10 @@ function MyDraftsSection({ userId }: { userId: number }) {
       toast.success("News article published!");
       utils.articles.getUserDrafts.invalidate();
       utils.news.list.invalidate();
+      utils.news.getBreaking.invalidate();
+      utils.news.getFeatured.invalidate();
+      utils.news.featureOptions.invalidate();
+      utils.news.adminList.invalidate();
       if (data.articleUrl) {
         navigator.clipboard?.writeText(data.articleUrl).catch(() => {});
       }
@@ -393,6 +397,10 @@ function MyDraftsSection({ userId }: { userId: number }) {
       toast.success("News draft deleted");
       utils.articles.getUserDrafts.invalidate();
       utils.news.list.invalidate();
+      utils.news.getBreaking.invalidate();
+      utils.news.getFeatured.invalidate();
+      utils.news.featureOptions.invalidate();
+      utils.news.adminList.invalidate();
     },
     onError: err => toast.error(err.message),
   });

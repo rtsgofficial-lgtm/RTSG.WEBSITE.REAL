@@ -15,6 +15,7 @@ import {
   codexPublisherLogs,
   articles,
   newsArticles,
+  newsComments,
   comments,
   notifications,
   sitePages,
@@ -1214,6 +1215,36 @@ function hydrateNewsArticle<
   };
 }
 
+// A missing new table must not take public news articles offline during deployment.
+function isMissingNewsCommentsTable(error: unknown): boolean {
+  let current: unknown = error;
+  while (current && typeof current === "object") {
+    const item = current as { code?: string; message?: string; sqlMessage?: string; cause?: unknown };
+    if (item.code === "ER_NO_SUCH_TABLE" && /news_comments/i.test(`${item.message ?? ""} ${item.sqlMessage ?? ""}`)) return true;
+    current = item.cause;
+  }
+  return false;
+}
+
+async function attachNewsCommentCounts<T extends { id: number }>(rows: T[]) {
+  if (!rows.length) return [];
+  const db = await getDb();
+  if (!db) return rows.map(row => ({ ...row, commentCount: null }));
+  try {
+    const counts = await db.select({
+      articleId: newsComments.articleId,
+      count: sql<number>`COUNT(*)`.mapWith(Number),
+    }).from(newsComments)
+      .where(inArray(newsComments.articleId, rows.map(row => row.id)))
+      .groupBy(newsComments.articleId);
+    const byArticle = new Map(counts.map(row => [row.articleId, row.count]));
+    return rows.map(row => ({ ...row, commentCount: byArticle.get(row.id) ?? 0 }));
+  } catch (error) {
+    if (!isMissingNewsCommentsTable(error)) throw error;
+    return rows.map(row => ({ ...row, commentCount: null }));
+  }
+}
+
 export async function getNewsArticles(
   input: {
     limit?: number;
@@ -1287,7 +1318,7 @@ export async function getNewsArticles(
     .limit(input.limit ?? 50)
     .offset(input.offset ?? 0);
 
-  return result.map(hydrateNewsArticle);
+  return attachNewsCommentCounts(result.map(hydrateNewsArticle));
 }
 
 // Sitemap queries do not select full article bodies. The special news feed
@@ -1327,7 +1358,52 @@ export async function getFeaturedNewsArticle() {
     .orderBy(desc(sql`COALESCE(${newsArticles.publishedAt}, ${newsArticles.createdAt})`))
     .limit(1);
 
-  return result[0] ? hydrateNewsArticle(result[0]) : undefined;
+  return result[0] ? (await attachNewsCommentCounts([hydrateNewsArticle(result[0])]))[0] : undefined;
+}
+
+// Breaking is an independent, single editorial slot stored in the existing
+// site-settings table. No change to the news article schema is needed.
+const NEWS_BREAKING_SETTING = "newsBreakingArticleId";
+export async function getBreakingNewsArticleId() {
+  const value = await getSetting(NEWS_BREAKING_SETTING);
+  if (!value || !/^\d+$/.test(value)) return null;
+  const id = Number(value);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+export async function getBreakingNewsArticle() {
+  const id = await getBreakingNewsArticleId();
+  // Public lookup intentionally excludes drafts and deleted stories.
+  return id === null ? undefined : getNewsArticleById(id);
+}
+
+export async function setBreakingNewsArticle(articleId: number | null) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is unavailable");
+  const value = articleId === null ? "" : String(articleId);
+  await db.transaction(async tx => {
+    // Serialize selection with article updates/deletions. A story that
+    // became a draft after the router's check cannot be pinned.
+    if (articleId !== null) {
+      const [article] = await tx.select({ id: newsArticles.id }).from(newsArticles)
+        .where(and(eq(newsArticles.id, articleId), eq(newsArticles.status, "published"), eq(newsArticles.isPublished, true)))
+        .limit(1).for("update");
+      if (!article) throw new Error("Only published news articles can be selected as breaking");
+    }
+    await tx.insert(siteSettings).values({ key: NEWS_BREAKING_SETTING, value })
+      .onDuplicateKeyUpdate({ set: { value } });
+  });
+}
+
+// Clear only the selection pointing at the article being removed; leave a
+// newer admin selection in place if another article has already been pinned.
+async function clearBreakingNewsArticleIfSelected(articleId: number) {
+  const db = await getDb();
+  if (!db) return;
+  await db.update(siteSettings).set({ value: "" }).where(and(
+    eq(siteSettings.key, NEWS_BREAKING_SETTING),
+    eq(siteSettings.value, String(articleId)),
+  ));
 }
 
 // Keep the editor's selector lightweight and include older published articles
@@ -1335,7 +1411,7 @@ export async function getFeaturedNewsArticle() {
 export async function getNewsFeatureOptions() {
   const db = await getDb();
   if (!db) return [];
-  return db.select({
+  const rows = await db.select({
     id: newsArticles.id,
     title: newsArticles.title,
     isFeatured: newsArticles.isFeatured,
@@ -1344,6 +1420,8 @@ export async function getNewsFeatureOptions() {
   }).from(newsArticles)
     .where(and(eq(newsArticles.status, "published"), eq(newsArticles.isPublished, true)))
     .orderBy(desc(newsArticles.isFeatured), desc(sql`COALESCE(${newsArticles.publishedAt}, ${newsArticles.createdAt})`), desc(newsArticles.id));
+  const breakingId = await getBreakingNewsArticleId();
+  return rows.map(article => ({ ...article, isBreaking: article.id === breakingId }));
 }
 
 export async function getNewsArticleById(
@@ -1368,7 +1446,56 @@ export async function getNewsArticleById(
     .where(and(...conditions))
     .limit(1);
 
-  return result[0] ? hydrateNewsArticle(result[0]) : undefined;
+  return result[0] ? (await attachNewsCommentCounts([hydrateNewsArticle(result[0])]))[0] : undefined;
+}
+
+export async function incrementNewsArticleView(articleId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is unavailable");
+  // Atomic increment; a view must not alter the article's editorial timestamps.
+  const [result] = await db.update(newsArticles).set({
+    viewCount: sql`${newsArticles.viewCount} + 1`,
+    updatedAt: sql`${newsArticles.updatedAt}`,
+  }).where(and(eq(newsArticles.id, articleId), eq(newsArticles.isPublished, true), eq(newsArticles.status, "published")));
+  return result.affectedRows > 0;
+}
+
+export async function getNewsComments(articleId: number, offset = 0, limit = 50) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is unavailable");
+  return db.select({
+    id: newsComments.id,
+    authorId: newsComments.authorId,
+    authorName: users.name,
+    authorRole: users.role,
+    content: newsComments.content,
+    createdAt: newsComments.createdAt,
+  }).from(newsComments)
+    .innerJoin(newsArticles, eq(newsComments.articleId, newsArticles.id))
+    .leftJoin(users, eq(newsComments.authorId, users.id))
+    .where(and(eq(newsComments.articleId, articleId), eq(newsArticles.isPublished, true), eq(newsArticles.status, "published")))
+    .orderBy(desc(newsComments.createdAt), desc(newsComments.id))
+    .limit(limit).offset(offset);
+}
+
+export async function createNewsComment(articleId: number, authorId: number, content: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is unavailable");
+  const [result] = await db.insert(newsComments).values({ articleId, authorId, content });
+  return result.insertId;
+}
+
+export async function getNewsCommentById(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is unavailable");
+  const [comment] = await db.select().from(newsComments).where(eq(newsComments.id, id)).limit(1);
+  return comment;
+}
+
+export async function deleteNewsComment(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is unavailable");
+  await db.delete(newsComments).where(eq(newsComments.id, id));
 }
 
 export async function createNewsArticle(input: {
@@ -1431,6 +1558,7 @@ export async function updateNewsArticle(
       editedAt: new Date(),
     })
     .where(eq(newsArticles.id, articleId));
+  if (input.status !== "published" || !input.isPublished) await clearBreakingNewsArticleIfSelected(articleId);
 }
 
 export async function publishNewsArticle(articleId: number) {
@@ -1446,6 +1574,7 @@ export async function deleteNewsArticle(articleId: number) {
   const db = await getDb();
   if (!db) return;
   await db.delete(newsArticles).where(eq(newsArticles.id, articleId));
+  await clearBreakingNewsArticleIfSelected(articleId);
 }
 
 export async function setFeaturedNewsArticle(articleId: number | null) {
@@ -1566,16 +1695,19 @@ export async function deleteCommentsByAuthor(
 
   const commentIds = userComments.map(comment => comment.id);
 
-  if (commentIds.length === 0) {
-    return 0;
+  if (commentIds.length) {
+    await db.delete(notifications).where(inArray(notifications.commentId, commentIds));
+    await db.delete(comments).where(inArray(comments.id, commentIds));
   }
 
-  await db
-    .delete(notifications)
-    .where(inArray(notifications.commentId, commentIds));
-  await db.delete(comments).where(inArray(comments.id, commentIds));
-
-  return commentIds.length;
+  let deletedNewsComments = 0;
+  try {
+    const [result] = await db.delete(newsComments).where(eq(newsComments.authorId, authorId));
+    deletedNewsComments = result.affectedRows;
+  } catch (error) {
+    if (!isMissingNewsCommentsTable(error)) throw error;
+  }
+  return commentIds.length + deletedNewsComments;
 }
 
 // ─── Notifications ────────────────────────────────────────────────────────

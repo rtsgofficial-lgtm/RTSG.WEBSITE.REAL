@@ -1,7 +1,10 @@
 import { trpc } from "@/lib/trpc";
 import NewsArticleView from "@/components/NewsArticleView";
 import { createNewsArticlePath } from "@shared/newsSlugs";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import { MessageSquare } from "lucide-react";
+import NewsDiscussion from "@/components/NewsDiscussion";
+import NewsShare from "@/components/NewsShare";
 import { Link, useLocation, useRoute } from "wouter";
 
 function isNewsSubdomain() {
@@ -28,6 +31,14 @@ export default function NewsArticleDetail() {
     { enabled: Number.isFinite(articleId) && articleId > 0 }
   );
 
+  const recordView = trpc.news.recordView.useMutation();
+  const lastViewed = useRef<number | null>(null);
+  useEffect(() => {
+    if (!article || article.id !== articleId || lastViewed.current === articleId) return;
+    lastViewed.current = articleId;
+    recordView.mutate({ id: articleId });
+  }, [article?.id, articleId]);
+
   useEffect(() => {
     if (!article?.id || !article.title) return;
 
@@ -37,7 +48,7 @@ export default function NewsArticleDetail() {
     const currentPath = location.split("?")[0].replace(/\/+$/, "");
 
     if (currentPath !== canonicalPath) {
-      window.history.replaceState(null, "", canonicalPath);
+      window.history.replaceState(window.history.state, "", canonicalPath + window.location.hash);
     }
   }, [article?.id, article?.title, location]);
 
@@ -69,6 +80,12 @@ export default function NewsArticleDetail() {
   }
 
   return (
-    <NewsArticleView article={article} backHref={newsHomeHref} onBack={() => navigate(newsHomeHref)} />
+    <NewsArticleView article={article} backHref={newsHomeHref} onBack={() => navigate(newsHomeHref)}
+      actions={<div className="news-article-actions">
+        <a href="#news-comments" className="news-share-trigger"><MessageSquare size={16} /> {article.commentCount == null ? "Comments" : `${article.commentCount.toLocaleString()} ${article.commentCount === 1 ? "comment" : "comments"}`}</a>
+        <NewsShare article={article} />
+      </div>}
+      discussion={<NewsDiscussion key={article.id} articleId={article.id} commentCount={article.commentCount} returnPath={createNewsArticlePath(article, { subdomain: isNewsSubdomain() })} />}
+    />
   );
 }

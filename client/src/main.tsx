@@ -52,6 +52,7 @@ if (bootstrap?.textContent) {
         category?: NewsCategory;
         articles: unknown[];
         featured?: unknown;
+        breaking?: unknown;
       };
   try {
     const data = superjson.parse<NewsBootstrap>(bootstrap.textContent);
@@ -69,11 +70,10 @@ if (bootstrap?.textContent) {
         ),
         data.articles
       );
-      if (!data.category)
-        seed(
-          getQueryKey(trpc.news.getFeatured, undefined, "query"),
-          data.featured ?? null
-        );
+      if (!data.category) {
+        seed(getQueryKey(trpc.news.getFeatured, undefined, "query"), data.featured ?? null);
+        if ("breaking" in data) seed(getQueryKey(trpc.news.getBreaking, undefined, "query"), data.breaking ?? null);
+      }
     }
   } catch (error) {
     console.warn("Unable to read initial news content", error);

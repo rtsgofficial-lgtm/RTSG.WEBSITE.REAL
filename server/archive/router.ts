@@ -5,6 +5,8 @@ import {
   eq,
   getTableColumns,
   inArray,
+  isNotNull,
+  ne,
   like,
   or,
   sql,
@@ -35,6 +37,7 @@ import {
   updatePolicy,
 } from "./access";
 import { createArchiveCheckout, createArchivePortal } from "./billing";
+import { archiveReadiness, probeArchiveStorage, probeArchiveBilling } from "./readiness";
 
 const { searchText: _searchColumn, ...entryColumns } =
   getTableColumns(archiveEntries);
@@ -120,9 +123,7 @@ export function createArchiveRouter(
 ) {
   const admin = dashboardProcedure.use(({ ctx, next, type }) => {
     ctx.res.setHeader("Cache-Control", "private, no-store");
-    if (ARCHIVE_UNDER_CONSTRUCTION) {
-      throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "Archive under construction" });
-    }
+    // Administrative preparation remains available while public routes are locked.
     if (type === "mutation") assertSameOrigin(ctx.req);
     return next({ ctx });
   });
@@ -155,6 +156,46 @@ export function createArchiveRouter(
       if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED" });
       const session = await createArchivePortal(ctx.user.id);
       return { url: session.url };
+    }),
+    readiness: admin.query(() => archiveReadiness()),
+    verifyStorage: admin.mutation(async () => {
+      try { return await probeArchiveStorage(); }
+      catch { throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "Archive storage is not configured" }); }
+    }),
+    verifyBilling: admin.mutation(() => probeArchiveBilling()),
+    indexQueue: admin.query(async () => {
+      const db = await database();
+      const counts = await db.select({
+        status: archiveAttachments.indexStatus,
+        count: sql<number>`COUNT(*)`,
+      }).from(archiveAttachments)
+        .where(isNotNull(archiveAttachments.entryId))
+        .groupBy(archiveAttachments.indexStatus);
+      const files = await db.select({
+        id: archiveAttachments.id,
+        filename: archiveAttachments.filename,
+        status: archiveAttachments.indexStatus,
+        entryId: archiveAttachments.entryId,
+      }).from(archiveAttachments)
+        .where(and(isNotNull(archiveAttachments.entryId), ne(archiveAttachments.indexStatus, "indexed")))
+        .orderBy(desc(archiveAttachments.createdAt)).limit(50);
+      return { counts: counts.map(c => ({ ...c, count: Number(c.count) })), files };
+    }),
+    retryIndex: admin.input(z.object({ id: z.string().uuid() })).mutation(async ({ ctx, input }) => {
+      const db = await database();
+      await db.transaction(async tx => {
+        const [file] = await tx.select().from(archiveAttachments)
+          .where(eq(archiveAttachments.id, input.id)).for("update");
+        if (!file?.entryId || !file.indexStatus.startsWith("not-indexed"))
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Only attached, failed or unindexed files may be retried" });
+        await tx.update(archiveAttachments).set({ indexStatus: "queued" })
+          .where(eq(archiveAttachments.id, input.id));
+        await tx.insert(archiveAudit).values({
+          actor: ctx.user ? String(ctx.user.id) : "dashboard-admin",
+          action: "attachment.requeued", target: input.id,
+        });
+      });
+      return { success: true };
     }),
     policy: admin.query(async () => {
       const policy = await getCodePolicy();
@@ -224,7 +265,10 @@ export function createArchiveRouter(
         .select()
         .from(archiveDirectories)
         .where(
-          isStaff(ctx.user) ? undefined : eq(archiveDirectories.archived, false)
+          isStaff(ctx.user) ? undefined : and(
+            eq(archiveDirectories.archived, false),
+            sql`(${archiveDirectories.parentId} IS NULL OR EXISTS (SELECT 1 FROM archive_directories p WHERE p.id = ${archiveDirectories.parentId} AND p.archived = false))`
+          )
         )
         .orderBy(asc(archiveDirectories.position), asc(archiveDirectories.id));
     }),
@@ -308,6 +352,9 @@ export function createArchiveRouter(
         const conditions: SQL[] = [
           eq(archiveEntries.archived, isStaff(ctx.user) && input.archived),
         ];
+        if (!isStaff(ctx.user)) conditions.push(
+          sql`EXISTS (SELECT 1 FROM archive_directories d JOIN archive_directories p ON p.id=d.parentId WHERE d.id=${archiveEntries.directoryId} AND d.archived=false AND p.archived=false)`
+        );
         if (input.entryId)
           conditions.push(eq(archiveEntries.id, input.entryId));
         if (input.directoryId)

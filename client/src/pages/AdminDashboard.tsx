@@ -1,6 +1,5 @@
 import { ABOUT_EDITORIAL_SLUG, ABOUT_INTRO_TITLE, ABOUT_INTRO_CONTENT } from "@shared/aboutIntro";
 import ArchiveAdmin from "@/components/ArchiveAdmin";
-import { ARCHIVE_UNDER_CONSTRUCTION } from "@shared/archiveAvailability";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import {
@@ -51,6 +50,7 @@ import {
   type NewsCategory,
 } from "@shared/newsCategories";
 import RichTextEditor from "@/components/RichTextEditor";
+import { createNewsArticlePath } from "@shared/newsSlugs";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import "./adminDashboard.css";
@@ -925,10 +925,10 @@ function normalizeAuthorXUrl(value: string) {
 
 function NewsPanel() {
   const newsUtils = trpc.useUtils();
-  const { data: newsArticles, isLoading: newsLoading, isError: newsError, refetch: refetchNews } = trpc.news.list.useQuery({
-    includeUnpublished: true,
-    limit: 100,
-  });
+  const [newsPage, setNewsPage] = useState(0);
+  const { data: newsArticles, isLoading: newsLoading, isError: newsError, refetch: refetchNews } = trpc.news.adminList.useQuery({
+    limit: 100, offset: newsPage * 100,
+  }, { refetchInterval: 60000 });
   const {
     data: featureOptions,
     isLoading: featureOptionsLoading,
@@ -937,9 +937,14 @@ function NewsPanel() {
   const [featuredChoice, setFeaturedChoice] = useState<string | null>(null);
   const currentFeaturedChoice = featureOptions?.find(article => article.isFeatured)?.id.toString() ?? "";
   const selectedFeaturedChoice = featuredChoice ?? currentFeaturedChoice;
+  const [breakingChoice, setBreakingChoice] = useState<string | null>(null);
+  const currentBreakingChoice = featureOptions?.find(article => article.isBreaking)?.id.toString() ?? "";
+  const selectedBreakingChoice = breakingChoice ?? currentBreakingChoice;
   const refreshNews = () => Promise.all([
     newsUtils.news.list.invalidate(),
+    newsUtils.news.adminList.invalidate(),
     newsUtils.news.getFeatured.invalidate(),
+    newsUtils.news.getBreaking.invalidate(),
     newsUtils.news.featureOptions.invalidate(),
   ]);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -953,6 +958,7 @@ function NewsPanel() {
   const [authorName, setAuthorName] = useState("");
   const [authorXUrl, setAuthorXUrl] = useState("");
   const [makeFeatured, setMakeFeatured] = useState(false);
+  const [makeBreaking, setMakeBreaking] = useState(false);
   const [tags, setTags] = useState<string[]>([]);
   const [tagInput, setTagInput] = useState("");
   const [successArticleUrl, setSuccessArticleUrl] = useState("");
@@ -962,8 +968,8 @@ function NewsPanel() {
   const [newsFilter, setNewsFilter] = useState<"all" | "draft" | "published">("all");
   const initialSnapshot = useRef<string | null>(null);
   const formSnapshot = JSON.stringify([title, subtitle, category, excerpt, coverImageUrl,
-    isRichTextEmpty(content) ? "" : content, attributions, authorName, authorXUrl, makeFeatured, tags]);
-  const emptySnapshot = JSON.stringify(["", "", DEFAULT_NEWS_CATEGORY, "", "", "", "", "", "", false, []]);
+    isRichTextEmpty(content) ? "" : content, attributions, authorName, authorXUrl, makeFeatured, makeBreaking, tags]);
+  const emptySnapshot = JSON.stringify(["", "", DEFAULT_NEWS_CATEGORY, "", "", "", "", "", "", false, false, []]);
   const hasChanges = formSnapshot !== (initialSnapshot.current ?? emptySnapshot) || !!tagInput.trim();
   const coverInputRef = useRef<HTMLInputElement>(null);
 
@@ -981,6 +987,7 @@ function NewsPanel() {
     setAuthorName("");
     setAuthorXUrl("");
     setMakeFeatured(false);
+    setMakeBreaking(false);
     setTags([]);
     setTagInput("");
   };
@@ -989,20 +996,31 @@ function NewsPanel() {
   const createNews = trpc.news.create.useMutation();
   const updateNews = trpc.news.update.useMutation();
   const setFeatured = trpc.news.setFeatured.useMutation();
+  const setBreaking = trpc.news.setBreaking.useMutation();
 
   const featureNews = trpc.news.setFeatured.useMutation({
     onSuccess: async (_result, input) => {
       await refreshNews();
       setFeaturedChoice(null);
-      toast.success(input.id === null ? "Featured article now follows the latest news" : "Featured news article updated");
+      toast.success(input.id === null ? "Featured article is now automatic" : "Featured article updated");
     },
     onError: (err: any) => toast.error(err.message),
+  });
+
+  const breakingNews = trpc.news.setBreaking.useMutation({
+    onSuccess: async (_result, input) => {
+      await refreshNews();
+      setBreakingChoice(null);
+      toast.success(input.id === null ? "Breaking article is now automatic" : "Breaking article updated");
+    },
+    onError: err => toast.error(err.message),
   });
 
   const deleteNews = trpc.news.delete.useMutation({
     onSuccess: async () => {
       await refreshNews();
       setFeaturedChoice(null);
+      setBreakingChoice(null);
       toast.success("News article deleted");
     },
     onError: (err: any) => toast.error(err.message),
@@ -1013,10 +1031,11 @@ function NewsPanel() {
     const articleCategory = (article.category || DEFAULT_NEWS_CATEGORY) as NewsCategory;
     const articleTags = Array.isArray(article.tags) ? article.tags : [];
     const featured = Boolean(article.isFeatured);
+    const breaking = Boolean(article.isBreaking);
     initialSnapshot.current = JSON.stringify([
       article.title, article.subtitle || "", articleCategory, article.excerpt || "",
       article.coverImageUrl || "", isRichTextEmpty(article.content || "") ? "" : article.content,
-      article.attributions || "", article.authorName || "", article.authorXUrl || "", featured, articleTags,
+      article.attributions || "", article.authorName || "", article.authorXUrl || "", featured, breaking, articleTags,
     ]);
     setEditingId(article.id);
     setTitle(article.title);
@@ -1029,6 +1048,7 @@ function NewsPanel() {
     setAuthorName(article.authorName || "");
     setAuthorXUrl(article.authorXUrl || "");
     setMakeFeatured(featured);
+    setMakeBreaking(breaking);
     setTags(articleTags);
     setTagInput("");
     setWasPublished(article.status === "published" && article.isPublished);
@@ -1132,6 +1152,7 @@ function NewsPanel() {
         : await createNews.mutateAsync({
             ...payload,
             isFeatured: makeFeatured && status === "published",
+            isBreaking: makeBreaking && status === "published",
           });
 
       if (editingId && makeFeatured && status === "published") {
@@ -1141,8 +1162,17 @@ function NewsPanel() {
         await setFeatured.mutateAsync({ id: null });
       }
 
+      if (editingId && status === "published") {
+        if (makeBreaking) {
+          await setBreaking.mutateAsync({ id: result.articleId });
+        } else if (currentBreakingChoice === String(editingId)) {
+          await setBreaking.mutateAsync({ id: null });
+        }
+      }
+
       await refreshNews();
       setFeaturedChoice(null);
+      setBreakingChoice(null);
       resetForm();
       setEditorOpen(false);
       window.scrollTo(0, 0);
@@ -1196,7 +1226,7 @@ function NewsPanel() {
     }
   };
 
-  const isSaving = createNews.isPending || updateNews.isPending || setFeatured.isPending;
+  const isSaving = createNews.isPending || updateNews.isPending || setFeatured.isPending || setBreaking.isPending;
   const editorBusy = isSaving || uploadImage.isPending;
   const articles = newsArticles ?? [];
   const isPublished = (article: NewsArticle) => article.status === "published" && article.isPublished;
@@ -1215,28 +1245,52 @@ function NewsPanel() {
           <div><h2 id="admin-news-title">News</h2><p>Write and manage articles published on RTSG News.</p></div>
           <Button onClick={openNewArticle} className="admin-primary"><Plus size={18} /> New article</Button>
         </div>
-        <section className="admin-feature-strip" aria-labelledby="news-featured-heading">
-          <div className="admin-feature-description">
-            <Star size={20} aria-hidden="true" /><div>
-              <h3 id="news-featured-heading">Featured article</h3>
-              <p>{currentFeaturedChoice ? "A specific article is pinned to the News hero." : "The News hero follows the latest published article."}</p>
+        <section className="admin-home-placements" aria-labelledby="news-placements-heading">
+          <div className="admin-placements-heading"><h3 id="news-placements-heading">Homepage placements</h3><p>Choose the hero's Breaking story and the separate Featured story below it. Automatic mode uses recent published stories.</p></div>
+          <div className="admin-feature-strip admin-breaking-strip">
+            <div className="admin-feature-description">
+              <span className="admin-breaking-icon" aria-hidden="true"><Activity size={20} /></span><div>
+                <h3>Breaking</h3>
+                <p>Hero box beside Primus Inter Pares.</p>
+              </div>
+            </div>
+            <div className="admin-feature-controls">
+              <label className="sr-only" htmlFor="news-breaking-select">Breaking article on the News hero</label>
+              <select id="news-breaking-select" value={selectedBreakingChoice} disabled={featureOptionsLoading || featureOptionsError || breakingNews.isPending}
+                onChange={event => setBreakingChoice(event.target.value)}>
+                <option value="">Automatic — latest available article</option>
+                {featureOptions?.map(article => <option key={article.id} value={String(article.id)}>{article.title}</option>)}
+              </select>
+              <Button variant="outline" className="admin-secondary" disabled={featureOptionsLoading || featureOptionsError || breakingNews.isPending ||
+                selectedBreakingChoice === currentBreakingChoice || (!!selectedBreakingChoice && !featureOptions?.some(article => String(article.id) === selectedBreakingChoice))}
+                onClick={() => breakingNews.mutate({ id: selectedBreakingChoice ? Number(selectedBreakingChoice) : null })}>
+                <Check size={16} /> {breakingNews.isPending ? "Saving…" : "Save breaking"}
+              </Button>
             </div>
           </div>
-          <div className="admin-feature-controls">
-            <label className="sr-only" htmlFor="news-featured-select">Article featured on the News hero</label>
-            <select id="news-featured-select" value={selectedFeaturedChoice} disabled={featureOptionsLoading || featureOptionsError || featureNews.isPending}
-              onChange={event => setFeaturedChoice(event.target.value)}>
-              <option value="">Automatic — latest published article</option>
-              {featureOptions?.map(article => <option key={article.id} value={String(article.id)}>{article.title}</option>)}
-            </select>
-            <Button variant="outline" className="admin-secondary" disabled={featureOptionsLoading || featureOptionsError || featureNews.isPending ||
-              selectedFeaturedChoice === currentFeaturedChoice || (!!selectedFeaturedChoice && !featureOptions?.some(article => String(article.id) === selectedFeaturedChoice))}
-              onClick={() => featureNews.mutate({ id: selectedFeaturedChoice ? Number(selectedFeaturedChoice) : null })}>
-              <Check size={16} /> {featureNews.isPending ? "Saving…" : "Save selection"}
-            </Button>
+          <div className="admin-feature-strip">
+            <div className="admin-feature-description">
+              <Star size={20} aria-hidden="true" /><div>
+                <h3>Featured</h3>
+                <p>Main featured story below the hero.</p>
+              </div>
+            </div>
+            <div className="admin-feature-controls">
+              <label className="sr-only" htmlFor="news-featured-select">Featured article below the News hero</label>
+              <select id="news-featured-select" value={selectedFeaturedChoice} disabled={featureOptionsLoading || featureOptionsError || featureNews.isPending}
+                onChange={event => setFeaturedChoice(event.target.value)}>
+                <option value="">Automatic — latest available article</option>
+                {featureOptions?.map(article => <option key={article.id} value={String(article.id)}>{article.title}</option>)}
+              </select>
+              <Button variant="outline" className="admin-secondary" disabled={featureOptionsLoading || featureOptionsError || featureNews.isPending ||
+                selectedFeaturedChoice === currentFeaturedChoice || (!!selectedFeaturedChoice && !featureOptions?.some(article => String(article.id) === selectedFeaturedChoice))}
+                onClick={() => featureNews.mutate({ id: selectedFeaturedChoice ? Number(selectedFeaturedChoice) : null })}>
+                <Check size={16} /> {featureNews.isPending ? "Saving…" : "Save featured"}
+              </Button>
+            </div>
           </div>
           {featureOptionsLoading && <p role="status" className="admin-feature-feedback">Loading published articles…</p>}
-          {featureOptionsError && <p role="alert" className="admin-feature-feedback text-destructive">Unable to load featured article options.</p>}
+          {featureOptionsError && <p role="alert" className="admin-feature-feedback text-destructive">Unable to load article placement options.</p>}
         </section>
         <div className="admin-data-surface">
           <div className="admin-data-heading"><h3>Article directory</h3><span aria-live="polite">{!newsLoading && !newsError ? `${visibleArticles.length} of ${articles.length} loaded articles` : ""}</span></div>
@@ -1248,9 +1302,9 @@ function NewsPanel() {
             </div>
             <AdminSearch value={newsSearch} onChange={setNewsSearch} placeholder="Search articles, authors or tags" />
           </div>
-          {newsLoading ? <AdminEmpty>Loading articles…</AdminEmpty> : newsError ? <AdminEmpty><p>Unable to load news articles.</p><Button variant="outline" onClick={() => refetchNews()}>Try again</Button></AdminEmpty> : visibleArticles.length === 0 ? <AdminEmpty>{articles.length ? "No articles match these filters." : "No news articles yet. Select New article to get started."}</AdminEmpty> : (
+          {newsLoading ? <AdminEmpty>Loading articles…</AdminEmpty> : newsError ? <AdminEmpty><p>Unable to load news articles.</p><Button variant="outline" onClick={() => refetchNews()}>Try again</Button></AdminEmpty> : visibleArticles.length === 0 ? <AdminEmpty>{articles.length ? "No articles match these filters on this page." : newsPage > 0 ? "No more articles." : "No news articles yet. Select New article to get started."}</AdminEmpty> : (
             <table className="admin-table admin-news-table">
-              <thead><tr><th scope="col">Headline / author</th><th scope="col">Category</th><th scope="col">Status</th><th scope="col">Created</th><th scope="col" className="admin-table-actions">Actions</th></tr></thead>
+              <thead><tr><th scope="col">Headline / author</th><th scope="col">Category</th><th scope="col">Status</th><th scope="col">Created</th><th scope="col" title="Recorded article opens, not unique visitors">Views</th><th scope="col" className="admin-table-actions">Actions</th></tr></thead>
               <tbody>{visibleArticles.map(article => {
                 const published = isPublished(article);
                 return <tr key={article.id}>
@@ -1259,19 +1313,25 @@ function NewsPanel() {
                     <div className="min-w-0">
                       <button type="button" className="admin-headline-link" onClick={() => startEdit(article)}>{article.title}</button>
                       <span className="admin-article-author">{article.authorName || "RTSG"}</span>
-                      {article.isFeatured && published && <span className="admin-featured-label"><Star size={13} /> Featured</span>}
+                      <div className="admin-placement-labels">
+                        {article.isBreaking && published && <span className="admin-featured-label"><Activity size={13} /> Breaking</span>}
+                        {article.isFeatured && published && <span className="admin-featured-label"><Star size={13} /> Featured</span>}
+                      </div>
                     </div>
                   </div></td>
                   <td data-label="Category">{article.category || "—"}</td>
                   <td data-label="Status"><AdminStatus tone={published ? "green" : "amber"}>{published ? "Published" : "Draft"}</AdminStatus></td>
                   <td data-label="Created" className="admin-date-cell">{adminDate(article.createdAt)}</td>
+                  <td data-label="Views" className="admin-news-views"><strong>{article.viewCount.toLocaleString()}</strong>{article.commentCount != null && <small>{article.commentCount.toLocaleString()} {article.commentCount === 1 ? "comment" : "comments"}</small>}</td>
                   <td data-label="Actions" className="admin-table-actions">
                     <div className="admin-row-actions">
                       <Button variant="outline" size="sm" className="admin-secondary" onClick={() => startEdit(article)}><PenLine size={15} /> Edit</Button>
                       <DropdownMenu>
-                        <DropdownMenuTrigger asChild><Button variant="ghost" size="sm" aria-label={`More actions for ${article.title}`} disabled={featureNews.isPending || deleteNews.isPending}>More <ChevronDown size={14} /></Button></DropdownMenuTrigger>
+                        <DropdownMenuTrigger asChild><Button variant="ghost" size="sm" aria-label={`More actions for ${article.title}`} disabled={featureNews.isPending || breakingNews.isPending || deleteNews.isPending}>More <ChevronDown size={14} /></Button></DropdownMenuTrigger>
                         <DropdownMenuContent align="end" className="admin-action-menu">
-                          <DropdownMenuItem disabled={!published || Boolean(article.isFeatured)} onSelect={() => featureNews.mutate({ id: article.id })}><Star /> Feature on News hero</DropdownMenuItem>
+                          {published && <DropdownMenuItem asChild><a href={createNewsArticlePath(article, { subdomain: isNewsSubdomainHost() }) + "#news-comments"} target="_blank" rel="noopener noreferrer"><MessageSquare /> View discussion</a></DropdownMenuItem>}
+                          <DropdownMenuItem disabled={!published || Boolean(article.isFeatured)} onSelect={() => featureNews.mutate({ id: article.id })}><Star /> Set as featured</DropdownMenuItem>
+                          <DropdownMenuItem disabled={!published || Boolean(article.isBreaking)} onSelect={() => breakingNews.mutate({ id: article.id })}><Activity /> Set as breaking</DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem variant="destructive" onSelect={() => { if (confirm(`Delete news article "${article.title}"?`)) deleteNews.mutate({ id: article.id }); }}><Trash2 /> Delete article</DropdownMenuItem>
                         </DropdownMenuContent>
@@ -1282,6 +1342,11 @@ function NewsPanel() {
               })}</tbody>
             </table>
           )}
+          {(newsPage > 0 || articles.length === 100) && <div className="admin-news-pagination">
+            <Button variant="outline" disabled={newsPage === 0 || newsLoading} onClick={() => setNewsPage(page => page - 1)}>Previous</Button>
+            <span>Page {newsPage + 1}</span>
+            <Button variant="outline" disabled={articles.length < 100 || newsLoading} onClick={() => setNewsPage(page => page + 1)}>Next</Button>
+          </div>}
         </div>
       </> : <>
         <div className="admin-editor-heading">
@@ -1355,7 +1420,8 @@ function NewsPanel() {
             </section>
             <section className="admin-form-section">
               <h3>News homepage</h3>
-              <label className="admin-checkbox"><input type="checkbox" checked={makeFeatured} onChange={e => setMakeFeatured(e.target.checked)} /><span><strong>Feature on News hero</strong><small>Make this story the featured article when published.</small></span></label>
+              <label className="admin-checkbox"><input type="checkbox" checked={makeBreaking} onChange={e => setMakeBreaking(e.target.checked)} /><span><strong>Set as Breaking</strong><small>Display this story in the hero box when published.</small></span></label>
+              <label className="admin-checkbox"><input type="checkbox" checked={makeFeatured} onChange={e => setMakeFeatured(e.target.checked)} /><span><strong>Set as Featured</strong><small>Display this story in the Featured section below the hero.</small></span></label>
             </section>
           </aside>
         </div>
@@ -2252,9 +2318,7 @@ function SettingsPanel({ token }: { token: string }) {
       </h2>
 
       <div className="space-y-6">
-        {ARCHIVE_UNDER_CONSTRUCTION ? (
-          <p className="rounded-xl border border-white/10 p-4 text-sm text-muted-foreground">Research archive is under construction.</p>
-        ) : <ArchiveAdmin />}
+        <ArchiveAdmin />
         {/* Construction Mode Toggle */}
         <div className="flex items-center justify-between p-4 rounded-xl bg-white/5 border border-white/10">
           <div>

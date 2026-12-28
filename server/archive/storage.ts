@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import express, { type Express } from "express";
 import { eq } from "drizzle-orm";
 import { sdk } from "../_core/sdk";
-import { archiveAttachments, archiveEntries } from "../../drizzle/schema";
+import { archiveAttachments, archiveEntries, archiveDirectories } from "../../drizzle/schema";
 import {
   assertSameOrigin,
   audit,
@@ -39,26 +39,32 @@ export function maxUploadBytes() {
     1024
   );
 }
-export function privateStorage() {
+export function archiveStorageConfigured() {
   const bucket = process.env.ARCHIVE_R2_BUCKET_NAME;
-  // Existing rs.rtsg.org bucket is public. Fail closed unless a separate private bucket is configured.
-  if (
-    !bucket ||
-    bucket === process.env.R2_BUCKET_NAME ||
-    !process.env.R2_ACCOUNT_ID ||
-    !process.env.R2_ACCESS_KEY_ID ||
-    !process.env.R2_SECRET_ACCESS_KEY
-  )
+  return !!(
+    bucket &&
+    process.env.R2_BUCKET_NAME &&
+    bucket !== process.env.R2_BUCKET_NAME &&
+    (process.env.ARCHIVE_R2_ACCOUNT_ID || process.env.R2_ACCOUNT_ID) &&
+    process.env.ARCHIVE_R2_ACCESS_KEY_ID &&
+    process.env.ARCHIVE_R2_SECRET_ACCESS_KEY
+  );
+}
+export function privateStorage() {
+  // Never use the public media credentials for protected files.
+  if (!archiveStorageConfigured())
     throw new Error("Private archive storage is not configured");
   return {
-    bucket,
+    bucket: process.env.ARCHIVE_R2_BUCKET_NAME!,
     client: new S3Client({
       region: "auto",
-      endpoint: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+      endpoint: `https://${process.env.ARCHIVE_R2_ACCOUNT_ID || process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
       credentials: {
-        accessKeyId: process.env.R2_ACCESS_KEY_ID,
-        secretAccessKey: process.env.R2_SECRET_ACCESS_KEY,
+        accessKeyId: process.env.ARCHIVE_R2_ACCESS_KEY_ID!,
+        secretAccessKey: process.env.ARCHIVE_R2_SECRET_ACCESS_KEY!,
       },
+      requestChecksumCalculation: "WHEN_REQUIRED",
+      responseChecksumValidation: "WHEN_REQUIRED",
     }),
   };
 }
@@ -66,7 +72,7 @@ export function safeFile(filename: string, bytes: Buffer) {
   const name = filename.replace(/[/\\\x00-\x1f\x7f]/g, "_").slice(-200);
   const ext = name.split(".").pop()?.toLowerCase() || "";
   const mime = types[ext];
-  if (!mime || !bytes.length || bytes.length > maxUploadBytes())
+  if (!name || !mime || !bytes.length || bytes.length > maxUploadBytes())
     throw new Error("Unsupported file type or file size");
   const hex = bytes.subarray(0, 12).toString("hex");
   if (
@@ -83,6 +89,15 @@ export function safeFile(filename: string, bytes: Buffer) {
     (["txt", "md", "csv"].includes(ext) && bytes.includes(0))
   )
     throw new Error("File content does not match its type");
+  if (mime.startsWith("text/")) {
+    try {
+      const decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      if (/[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(decoded))
+        throw new Error("Invalid text");
+    } catch {
+      throw new Error("Text files must contain valid UTF-8 text");
+    }
+  }
   return { name, mime };
 }
 export function registerArchiveStorage(app: Express) {
@@ -137,6 +152,7 @@ export function registerArchiveStorage(app: Express) {
             Key: key,
             Body: req.body,
             ContentType: mime,
+            CacheControl: "private, no-store",
           })
         );
         await (await database()).insert(archiveAttachments).values({
@@ -184,6 +200,18 @@ export function registerArchiveStorage(app: Express) {
       ) {
         res.sendStatus(404);
         return;
+      }
+      if (!["admin", "moderator"].includes(user.role)) {
+        const [directory] = await db.select().from(archiveDirectories)
+          .where(eq(archiveDirectories.id, entry.directoryId));
+        const [parent] = directory?.parentId
+          ? await db.select().from(archiveDirectories)
+              .where(eq(archiveDirectories.id, directory.parentId))
+          : [];
+        if (!directory || directory.archived || !parent || parent.archived) {
+          res.sendStatus(404);
+          return;
+        }
       }
       const { client, bucket } = privateStorage();
       const object = await client.send(

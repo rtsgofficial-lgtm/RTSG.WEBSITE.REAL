@@ -87,6 +87,7 @@ export async function accessStatus(user: User | null) {
     : [[], []];
   return {
     authenticated: !!user,
+    userId: user?.id ?? null,
     allowed: evaluateAccess(
       user,
       policy.enabled && !!policy.hash,
