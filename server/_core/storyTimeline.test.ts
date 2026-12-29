@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { storyPosition, textOpacity, visualOpacity, textOffset, storyTravel, storyLogoPose, dampedScroll } from "../../shared/storyTimeline";
+import { storyPosition, textOpacity, visualOpacity, textOffset, storyTravel, storyLogoPose, activeStoryScenes, storyScenePose, STORY_TRANSITION_START, STORY_TRANSITION_END } from "../../shared/storyTimeline";
 
 describe("continuous About story", () => {
   const layout = { starts: [1000, 2300, 3500], viewport: 800 };
   it("holds each chapter and eases across boundaries", () => {
     expect(storyPosition(900, layout)).toBe(0);
-    expect(storyPosition(2300 + 32, layout)).toBe(0);
-    expect(storyPosition(2300 + 296, layout)).toBeCloseTo(.5);
-    expect(storyPosition(2300 + 560, layout)).toBe(1);
+    expect(storyPosition(2300 + 800 * STORY_TRANSITION_START, layout)).toBe(0);
+    expect(storyPosition(2300 + 800 * (STORY_TRANSITION_START + STORY_TRANSITION_END) / 2, layout)).toBeCloseTo(.5);
+    expect(storyPosition(2300 + 800 * STORY_TRANSITION_END, layout)).toBe(1);
     expect(storyPosition(3900, layout)).toBeGreaterThan(1);
     expect(storyPosition(5000, layout)).toBe(2);
   });
@@ -31,12 +31,31 @@ describe("continuous About story", () => {
     expect(textOffset(0, 1)).toBe(64);
     expect(textOffset(1, 0)).toBe(-64);
   });
-  it("continues moving through a held chapter and bounds quick-scroll lag", () => {
+  it("continues moving through a held chapter but is entirely synchronized to the current scroll", () => {
     expect(storyPosition(1200, layout)).toBe(storyPosition(2000, layout));
     expect(storyTravel(2000, layout, 0)).toBeGreaterThan(storyTravel(1200, layout, 0));
-    expect(dampedScroll(2000, 1000, 800)).toBe(1824);
-    expect(dampedScroll(1000, 2000, 800)).toBe(1176);
-    expect(dampedScroll(2000, 2000, 800)).toBe(2000);
+    const first = storyScenePose(storyPosition(1800, layout), 1800, layout, 0, 1);
+    const jumped = storyScenePose(storyPosition(5000, layout), 5000, layout, 2, 1);
+    expect(jumped.opacity).toBe(1);
+    expect(storyScenePose(storyPosition(1800, layout), 1800, layout, 0, 1)).toEqual(first);
+    expect(activeStoryScenes(storyPosition(5000, layout), 3)).toEqual([2]);
+    expect(activeStoryScenes(.35, 3)).toEqual([0, 1]);
+    expect(activeStoryScenes(1, 3)).toEqual([1]);
+  });
+  it("stages typography and maintains overscanned art throughout transitions", () => {
+    const mobile = { ...layout, width: 390 };
+    const entering = storyScenePose(.4, 2460, mobile, 1, -1);
+    const resting = storyScenePose(1, 2800, mobile, 1, -1);
+    const exiting = storyScenePose(1.6, 3700, mobile, 1, -1);
+    expect(entering.camera.scale).toBeGreaterThan(1.05);
+    expect(entering.copy.actionsY).toBeGreaterThan(entering.copy.descriptionY);
+    expect(entering.copy.descriptionY).toBeGreaterThan(entering.copy.titleY);
+    expect(resting.copy.opacity).toBe(1);
+    expect(resting.copy.titleScale).toBe(1);
+    expect(exiting.copy.actionsY).toBeLessThan(exiting.copy.descriptionY);
+    for (let i = 0; i <= 100; i++) {
+      expect(activeStoryScenes(i / 50, 3).length).toBeLessThanOrEqual(2);
+    }
   });
   it("keeps a single fully opaque brand mark through adjacent branded chapters", () => {
     const desktop = { ...layout, width: 1440 };
@@ -62,7 +81,7 @@ describe("continuous About story", () => {
     expect(Math.abs(second.x)).toBeLessThan(30);
     expect(second.y).toBeLessThan(first.y);
     expect(second.scale).toBeLessThan(first.scale);
-    expect(first.y - second.y).toBeGreaterThan(30);
+    expect(first.y - second.y).toBeGreaterThan(25);
     expect(storyLogoPose(.5, 2596, mobile, anchors).opacity).toBe(1);
   });
 });

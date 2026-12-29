@@ -231,50 +231,19 @@
 #home-media { scroll-margin-top: 100px; }
 #home-media:focus { outline: none; }
 
-/* Cards reveal as they reach the viewport, not during the hero's initial load.
-   Individual transform properties preserve the Discord card's existing hover tilt. */
-.home-editorial [data-home-reveal] {
-  --card-reveal-x: 0px;
-  --card-reveal-y: 42px;
-  --card-reveal-delay: 0ms;
-  transform-origin: center bottom;
-}
-.home-editorial [data-home-reveal="platform"]:nth-child(2) { --card-reveal-delay: 85ms; }
-.home-editorial [data-home-reveal="platform"]:nth-child(3) { --card-reveal-delay: 170ms; }
-@media (min-width: 768px) {
-  .home-editorial [data-home-reveal="platform"]:first-child { --card-reveal-x: -18px; }
-  .home-editorial [data-home-reveal="platform"]:nth-child(3) { --card-reveal-x: 18px; }
-}
-@media (min-width: 1024px) {
-  .home-editorial [data-home-reveal="media"]:first-child { --card-reveal-x: -16px; }
-  .home-editorial [data-home-reveal="media"]:nth-child(2) { --card-reveal-x: 16px; --card-reveal-delay: 120ms; }
-}
-@media (max-width: 767px) {
-  .home-editorial [data-home-reveal] { --card-reveal-y: 30px; }
-  .home-editorial [data-home-reveal="platform"]:nth-child(2) { --card-reveal-delay: 45ms; }
-  .home-editorial [data-home-reveal="platform"]:nth-child(3) { --card-reveal-delay: 90ms; }
-}
 @media (prefers-reduced-motion: no-preference) {
-  .home-editorial [data-home-reveal-state="pending"] {
+  .home-editorial [data-home-reveal-state="folded"] {
     opacity: 0;
-    translate: var(--card-reveal-x) var(--card-reveal-y);
-    scale: .955;
     pointer-events: none;
   }
-  .home-editorial [data-home-reveal-state="revealed"] {
-    animation: homeCardEntrance .82s cubic-bezier(.19, 1, .3, 1) var(--card-reveal-delay) backwards;
+  .home-editorial [data-home-reveal-state="unfolding"] {
+    opacity: var(--card-reveal-progress);
+    clip-path: inset(-2rem -2rem calc(100% - var(--card-reveal-progress) * (100% + 2rem)) -2rem);
   }
-  .home-editorial [data-home-reveal-state]:focus-within {
-    animation: none;
+  .home-editorial [data-home-reveal-state]:is(:focus-visible, :has(:focus-visible)) {
     opacity: 1;
-    translate: none;
-    scale: none;
+    clip-path: none;
     pointer-events: auto;
-  }
-  @keyframes homeCardEntrance {
-    0% { opacity: 0; translate: var(--card-reveal-x) var(--card-reveal-y); scale: .955; }
-    60% { opacity: 1; }
-    100% { opacity: 1; translate: 0 0; scale: 1; }
   }
 }
 .home-platform-card { height: 100%; }
@@ -695,6 +664,7 @@
   height: auto;
   pointer-events: none;
   opacity: .95;
+  transform-origin: right bottom;
   filter: grayscale(.75) brightness(1);
   -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 76%, rgba(0,0,0,.62) 87%, transparent 99%);
   mask-image: linear-gradient(to bottom, #000 0%, #000 76%, rgba(0,0,0,.62) 87%, transparent 99%);
@@ -708,7 +678,7 @@
 /* A single viewport-sized canvas carries all artwork and dissolves it in place.
    Overlapping scroll sections give the outgoing and incoming text time to both
    pin to that same canvas, without interrupting normal scrolling. */
-.story-sequence--continuous { --chapter-overlap: 175svh; }
+.story-sequence--continuous { --chapter-overlap: 148svh; }
 /* The artwork is bounded by the timeline, so the last chapter releases cleanly
    instead of spilling over the closing section. */
 .story-stage-track {
@@ -734,9 +704,18 @@
   isolation: isolate;
   overflow: hidden;
   background: #10090b;
+  opacity: 0;
+  visibility: hidden;
+  contain: paint;
 }
+.story-visual-layer:first-child { opacity: 1; visibility: visible; }
+/* Only the active pair is promoted. Hidden scenes remain inexpensive, and
+   no animated filter or blend mode has to recompute the grain each frame. */
+.story-visual-layer[data-active="true"] { will-change: opacity; }
+.story-visual-layer[data-active="true"] .story-backdrop,
+.story-visual-layer[data-active="true"] .story-product { will-change: transform; }
 /* Extra image coverage prevents the camera pan from exposing a hard edge. */
-.story-stage .story-backdrop { inset: -6%; }
+.story-stage .story-backdrop { inset: -8%; }
 .story-shared-signature {
   position: absolute;
   z-index: 19;
@@ -748,20 +727,57 @@
   place-items: center;
   pointer-events: none;
   transform-origin: center;
+  opacity: 0;
+  visibility: hidden;
 }
-.story-stage > .story-noise { z-index: 20; }
+.story-shared-signature[data-active="true"] { will-change: transform, opacity; }
+.story-stage > .story-noise { z-index: 20; opacity: .052; mix-blend-mode: normal; }
+.story-stage .story-shade::after { mix-blend-mode: normal; }
+.story-stage .story-photo { filter: grayscale(1) contrast(1.06) brightness(.96); }
+.story-stage .story-mosaic { filter: saturate(.68) brightness(.93); }
+/* Keep the black cap legible as it rotates through the dark set. */
+.story-stage .story-hat { filter: brightness(1.24) drop-shadow(0 22px 31px rgba(0,0,0,.62)); }
+.story-stage .story-shop-light { background: radial-gradient(ellipse at 73% 42%, #654348, #2c1b20 34%, #080809 72%); }
+@media (max-width: 767px) {
+  .story-stage .story-shop-light { background: radial-gradient(ellipse at 50% 25%, #5b4146, #29171c 36%, #080809 73%); }
+}
+.story-progress {
+  position: absolute;
+  z-index: 21;
+  inset: auto 0 0;
+  height: 2px;
+  background: rgba(255,255,255,.08);
+  pointer-events: none;
+}
+.story-progress-fill {
+  width: 100%;
+  height: 100%;
+  transform: scaleX(0);
+  transform-origin: left;
+  background: linear-gradient(90deg, #a51328, #f16a70);
+}
+@media (min-width: 768px) {
+  .story-stage .story-shade {
+    background: linear-gradient(90deg, #080809 0%, rgba(8,8,9,.86) 22%, rgba(8,8,9,.33) 49%, rgba(8,8,9,.08) 76%, rgba(8,8,9,.19)),
+      linear-gradient(0deg, #080809 0%, transparent 17%, transparent 83%, rgba(8,8,9,.76));
+  }
+  .story-stage .story-chapter--right .story-shade {
+    background: linear-gradient(270deg, #080809 0%, rgba(8,8,9,.86) 22%, rgba(8,8,9,.33) 49%, rgba(8,8,9,.08) 76%, rgba(8,8,9,.19)),
+      linear-gradient(0deg, #080809 0%, transparent 17%, transparent 83%, rgba(8,8,9,.76));
+  }
+}
 .story-timeline { position: relative; z-index: 1; }
 .story-sequence--continuous .story-chapter {
-  --chapter-length: 128svh;
+  --chapter-length: 102svh;
   min-height: calc(var(--chapter-length) + var(--chapter-overlap));
   margin-bottom: calc(-1 * var(--chapter-overlap));
   background: transparent;
   pointer-events: none;
 }
 .story-sequence--continuous .story-chapter--brand,
-.story-sequence--continuous .story-chapter--shop { --chapter-length: 150svh; }
+.story-sequence--continuous .story-chapter--shop { --chapter-length: 111svh; }
 .story-sequence--continuous .story-chapter:last-child {
-  min-height: max(200svh, var(--chapter-length));
+  min-height: max(175svh, var(--chapter-length));
   margin-bottom: 0;
 }
 .story-sequence--continuous .story-frame {
@@ -770,7 +786,22 @@
   overflow: visible;
   pointer-events: none;
 }
-.story-sequence--continuous .story-copy { pointer-events: auto; }
+/* Focus remains available on every link even while its copy is transparent.
+   Keep the sticky geometry independent of the animated transforms. */
+.story-sequence--continuous .story-copy { opacity: 0; pointer-events: none; }
+.story-sequence--continuous .story-chapter:first-child .story-copy { opacity: 1; }
+.story-sequence--continuous .story-copy[data-active="true"] {
+  will-change: opacity, transform;
+}
+.story-sequence--continuous .story-copy[data-active="true"] h2 {
+  transform-origin: left center;
+  will-change: transform;
+}
+.story-sequence--continuous .story-copy[data-active="true"] .story-description,
+.story-sequence--continuous .story-copy[data-active="true"] .story-copy-actions {
+  will-change: transform;
+}
+.story-sequence--continuous .story-chapter:not(:first-child) { scroll-margin-top: -50svh; }
 .story-sequence--continuous .story-copy:focus-within {
   opacity: 1 !important;
   transform: none !important;
@@ -796,9 +827,9 @@
   }
   /* One mobile logo moves as a single object while the collage behind it changes. */
   .story-shared-signature { top: 29%; width: min(67%, 260px); }
-  .story-sequence--continuous .story-chapter { --chapter-length: 117svh; }
+  .story-sequence--continuous .story-chapter { --chapter-length: 100svh; }
   .story-sequence--continuous .story-chapter--brand,
-  .story-sequence--continuous .story-chapter--shop { --chapter-length: 133svh; }
+  .story-sequence--continuous .story-chapter--shop { --chapter-length: 109svh; }
 }
 
 @media (prefers-reduced-motion: reduce), (max-height: 620px) {
@@ -807,4 +838,12 @@
 
 @media (max-width: 767px) and (max-height: 720px) {
   .story-shared-signature { top: 27%; width: min(54%, 190px); }
+}
+
+/* The About story has its own motion language; these transitions don't affect
+   the home page's reveal behavior or any other editorial surface. */
+@media (prefers-reduced-motion: no-preference) {
+  .about-editorial .story-link svg { transition: transform .18s cubic-bezier(.2,.75,.25,1); }
+  .about-editorial .story-link:hover svg { transform: translate3d(4px,0,0); }
+  .about-editorial .story-link--intro:hover svg { transform: translate3d(0,4px,0); }
 }

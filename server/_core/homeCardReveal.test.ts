@@ -1,74 +1,60 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { observeHomeCardReveals } from "../../client/src/lib/homeCardReveal";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { getHomeCardRevealProgress, observeHomeCardReveals } from "../../client/src/lib/homeCardReveal";
 
-class FakeCard {
-  dataset: Record<string, string> = {};
-  closest() { return this; }
-}
-class FakeMediaQuery extends EventTarget {
-  matches = false;
-}
-class FakeRoot extends EventTarget {
-  cards = [new FakeCard(), new FakeCard(), new FakeCard()];
-  querySelectorAll() { return this.cards; }
-}
-class FakeObserver {
-  static current: FakeObserver;
-  observe = vi.fn();
-  unobserve = vi.fn();
-  disconnect = vi.fn();
-  constructor(private callback: (entries: Array<{target: FakeCard; isIntersecting: boolean; intersectionRatio: number}>) => void) {
-    FakeObserver.current = this;
-  }
-  emit(target: FakeCard, intersectionRatio: number) {
-    this.callback([{ target, isIntersecting: intersectionRatio > 0, intersectionRatio }]);
-  }
-}
+afterEach(() => vi.unstubAllGlobals());
 
-describe("homepage card entrances", () => {
-  let root: FakeRoot;
-  let preference: FakeMediaQuery;
-  beforeEach(() => {
-    root = new FakeRoot();
-    preference = new FakeMediaQuery();
-    vi.stubGlobal("window", { matchMedia: () => preference });
-    vi.stubGlobal("IntersectionObserver", FakeObserver);
-    vi.stubGlobal("Element", FakeCard);
+describe("homepage card reveal", () => {
+  it("tracks how far the card has entered and caps the reveal distance for tall cards", () => {
+    expect(getHomeCardRevealProgress(850, 200, 800)).toBe(0);
+    expect(getHomeCardRevealProgress(700, 200, 800)).toBe(0.5);
+    expect(getHomeCardRevealProgress(600, 200, 800)).toBe(1);
+    expect(getHomeCardRevealProgress(480, 900, 800)).toBe(1);
   });
-  afterEach(() => vi.unstubAllGlobals());
 
-  it("waits for each card to enter and reveals it only once", () => {
-    const dispose = observeHomeCardReveals(root as unknown as HTMLElement);
-    const observer = FakeObserver.current;
-    expect(root.cards.map(card => card.dataset.homeRevealState)).toEqual(["pending", "pending", "pending"]);
-    observer.emit(root.cards[0], .03);
-    expect(root.cards[0].dataset.homeRevealState).toBe("pending");
-    observer.emit(root.cards[0], .25);
-    expect(root.cards[0].dataset.homeRevealState).toBe("revealed");
-    expect(root.cards[1].dataset.homeRevealState).toBe("pending");
-    observer.emit(root.cards[0], 0);
-    observer.emit(root.cards[0], .5);
-    expect(observer.unobserve).toHaveBeenCalledTimes(1);
+  it("unfolds and folds again on scroll, and clears the effect for reduced motion", () => {
+    let top = 850;
+    let frame: FrameRequestCallback | undefined;
+    const motion = Object.assign(new EventTarget(), { matches: false });
+    const browser = Object.assign(new EventTarget(), {
+      matchMedia: () => motion,
+      requestAnimationFrame: (callback: FrameRequestCallback) => {
+        frame = callback;
+        return 1;
+      },
+      cancelAnimationFrame: vi.fn(),
+    });
+    const style = new Map<string, string>();
+    const card = {
+      dataset: {} as DOMStringMap,
+      style: { setProperty: style.set.bind(style), removeProperty: style.delete.bind(style) },
+      getBoundingClientRect: () => ({ top, height: 200 }),
+    };
+    vi.stubGlobal("window", browser);
+    vi.stubGlobal("document", { documentElement: { clientHeight: 800 } });
+
+    const dispose = observeHomeCardReveals({ querySelectorAll: () => [card] } as unknown as HTMLElement);
+    const scrollTo = (position: number) => {
+      top = position;
+      browser.dispatchEvent(new Event("scroll"));
+      frame?.(0);
+    };
+
+    expect(card.dataset.homeRevealState).toBe("folded");
+    scrollTo(700);
+    expect(card.dataset.homeRevealState).toBe("unfolding");
+    expect(style.get("--card-reveal-progress")).toBe("0.5");
+    scrollTo(600);
+    expect(card.dataset.homeRevealState).toBeUndefined();
+    scrollTo(700);
+    expect(style.get("--card-reveal-progress")).toBe("0.5");
+    scrollTo(850);
+    expect(card.dataset.homeRevealState).toBe("folded");
+
+    motion.matches = true;
+    motion.dispatchEvent(new Event("change"));
+    frame?.(0);
+    expect(card.dataset.homeRevealState).toBeUndefined();
+    expect(style.size).toBe(0);
     dispose();
-    expect(observer.disconnect).toHaveBeenCalledTimes(1);
-    expect(root.cards[0].dataset.homeRevealState).toBeUndefined();
-  });
-
-  it("immediately displays pending cards when reduced motion is enabled", () => {
-    const dispose = observeHomeCardReveals(root as unknown as HTMLElement);
-    preference.matches = true;
-    preference.dispatchEvent(new Event("change"));
-    expect(root.cards.map(card => card.dataset.homeRevealState)).toEqual(["ready", "ready", "ready"]);
-    dispose();
-  });
-
-  it("leaves cards visible for reduced motion or unsupported observers", () => {
-    preference.matches = true;
-    observeHomeCardReveals(root as unknown as HTMLElement)();
-    expect(root.cards.every(card => !card.dataset.homeRevealState)).toBe(true);
-    preference.matches = false;
-    vi.stubGlobal("IntersectionObserver", undefined);
-    observeHomeCardReveals(root as unknown as HTMLElement)();
-    expect(root.cards.every(card => !card.dataset.homeRevealState)).toBe(true);
   });
 });

@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronDown, ExternalLink, Globe2, Search, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, ExternalLink, FolderOpen, Globe2, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
@@ -7,6 +7,7 @@ import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { Link } from "wouter";
 import { GLOBE_PROFILES, type GlobeProfile } from "@shared/globeProfiles";
+import { getGlobeArchiveLink } from "@shared/globeArchiveLinks";
 import { trpc } from "@/lib/trpc";
 import {
   GLOBE_RADIUS, GLOBE_ROUTE_RADIUS, latLonToVector, forEachRing, forEachPolygon,
@@ -195,9 +196,9 @@ function createSurfaceDecal(
 export default function Globe() {
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const connectorLineRef = useRef<SVGLineElement>(null);
   const infoCardRef = useRef<HTMLDivElement>(null);
-  const connectorDirtyRef = useRef(true);
+  const countryMenuRef = useRef<HTMLDivElement>(null);
+  const countryToggleRef = useRef<HTMLButtonElement>(null);
   const globeApiRef = useRef<{
     focusProfile: (profileId: string | null) => void;
     dispose: () => void;
@@ -208,7 +209,6 @@ export default function Globe() {
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>("iran");
   const [searchQuery, setSearchQuery] = useState("");
   const [countryListOpen, setCountryListOpen] = useState(false);
-  const [infoCardPosition, setInfoCardPosition] = useState<{ x: number; y: number } | null>(null);
   const [showBootScreen, setShowBootScreen] = useState(true);
   const [bootLineCount, setBootLineCount] = useState(1);
   const { data: globeProfiles = GLOBE_PROFILES } = trpc.world.listProfiles.useQuery();
@@ -264,9 +264,26 @@ export default function Globe() {
     [globeProfiles, selectedProfileId]
   );
 
+  const archiveLink = selectedProfile ? getGlobeArchiveLink(selectedProfile.id) : null;
+
   useEffect(() => {
-    connectorDirtyRef.current = true;
-  }, [selectedProfile, infoCardPosition]);
+    if (!countryListOpen) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (!countryMenuRef.current?.contains(event.target as Node)) setCountryListOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setCountryListOpen(false);
+        countryToggleRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [countryListOpen]);
 
   const filteredProfiles = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -815,7 +832,6 @@ export default function Globe() {
       clearHoverMeshes();
       clearSelectedMeshes();
       hoverDirty = true;
-      connectorDirtyRef.current = true;
 
       if (!profile || !selectedCentroid) {
         fitCamera();
@@ -930,7 +946,6 @@ export default function Globe() {
       camera.updateProjectionMatrix();
       fitCamera();
       hoverDirty = true;
-      connectorDirtyRef.current = true;
     };
 
     let activePointerId: number | null = null;
@@ -1022,48 +1037,6 @@ export default function Globe() {
 
     const resizeObserver = new ResizeObserver(resize);
     resizeObserver.observe(stage);
-    const connectorPoint = new THREE.Vector3();
-    const cameraDirection = new THREE.Vector3();
-    const projectedPoint = new THREE.Vector3();
-    const lineAttributes = new Map<string, string>();
-    const updateConnector = () => {
-      const line = connectorLineRef.current;
-      const infoCard = infoCardRef.current;
-      if (!line) return;
-      const setAttribute = (name: string, value: string) => {
-        if (lineAttributes.get(name) !== value) {
-          line.setAttribute(name, value);
-          lineAttributes.set(name, value);
-        }
-      };
-      if (!infoCard || !selectedProfileRef || !selectedCentroid) {
-        setAttribute("opacity", "0");
-        return;
-      }
-
-      // Use the same current matrix and marker as the WebGL render. Never draw
-      // the screen-space connector through the planet from a hidden marker.
-      connectorPoint.copy(selectedMarker.position).applyMatrix4(globeGroup.matrixWorld);
-      cameraDirection.copy(camera.position).sub(connectorPoint);
-      if (connectorPoint.dot(cameraDirection) <= 0) {
-        setAttribute("opacity", "0");
-        return;
-      }
-      projectedPoint.copy(connectorPoint).project(camera);
-      const stageRect = stage.getBoundingClientRect();
-      const cardRect = infoCard.getBoundingClientRect();
-      const x1 = ((projectedPoint.x + 1) / 2) * stageRect.width;
-      const y1 = ((-projectedPoint.y + 1) / 2) * stageRect.height;
-      const x2 = cardRect.left - stageRect.left + 18;
-      const y2 = cardRect.top - stageRect.top + Math.min(cardRect.height * 0.5, 96);
-
-      setAttribute("x1", x1.toFixed(1));
-      setAttribute("y1", y1.toFixed(1));
-      setAttribute("x2", x2.toFixed(1));
-      setAttribute("y2", y2.toFixed(1));
-      setAttribute("opacity", projectedPoint.z < 1 ? "0.8" : "0");
-    };
-
     let animationFrame = 0;
     let lastFrameTime = performance.now();
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1123,10 +1096,6 @@ export default function Globe() {
         stars.rotation.y += dt * 0.0132;
       }
       renderer.render(scene, camera);
-      if (moving || connectorDirtyRef.current) {
-        updateConnector();
-        connectorDirtyRef.current = false;
-      }
     };
 
     resize();
@@ -1166,44 +1135,6 @@ export default function Globe() {
     globeApiRef.current?.focusProfile(selectedProfileId);
   }, [selectedProfileId]);
 
-  const startInfoCardDrag = (event: React.PointerEvent<HTMLDivElement>) => {
-    const stage = stageRef.current;
-    const card = infoCardRef.current;
-    if (!stage || !card) return;
-
-    const stageRect = stage.getBoundingClientRect();
-    const cardRect = card.getBoundingClientRect();
-    const offset = {
-      x: event.clientX - cardRect.left,
-      y: event.clientY - cardRect.top,
-    };
-
-    event.currentTarget.setPointerCapture(event.pointerId);
-
-    const moveCard = (moveEvent: PointerEvent) => {
-      const nextX = THREE.MathUtils.clamp(
-        moveEvent.clientX - stageRect.left - offset.x,
-        12,
-        Math.max(12, stageRect.width - cardRect.width - 12)
-      );
-      const nextY = THREE.MathUtils.clamp(
-        moveEvent.clientY - stageRect.top - offset.y,
-        12,
-        Math.max(12, stageRect.height - cardRect.height - 12)
-      );
-
-      setInfoCardPosition({ x: nextX, y: nextY });
-    };
-
-    const stopDrag = () => {
-      window.removeEventListener("pointermove", moveCard);
-      window.removeEventListener("pointerup", stopDrag);
-    };
-
-    window.addEventListener("pointermove", moveCard);
-    window.addEventListener("pointerup", stopDrag, { once: true });
-  };
-
   return (
     <div className="globe-page">
       {showBootScreen && (
@@ -1231,173 +1162,170 @@ export default function Globe() {
         </div>
       )}
 
-      <div className="container relative z-[2] mx-auto max-w-[94rem] py-10 sm:py-14">
-        <Link href="/" className="mb-8 inline-flex items-center gap-2 text-sm text-white/54 hover:text-primary">
-          <ArrowLeft className="h-4 w-4" />
-          Back home
-        </Link>
-
-        <div className="mb-8 max-w-3xl">
-          <div className="inline-flex items-center gap-2 rounded-full glass-red px-4 py-1.5 text-xs font-medium text-primary">
-            <Globe2 className="h-3.5 w-3.5" />
-            RTSG Worldview
+      <main className="globe-shell">
+        <header className="globe-page-header">
+          <div>
+            <h1>World network</h1>
+            <p>Explore countries, historical territories and their connections.</p>
           </div>
-          <h1 className="mt-5 text-4xl font-bold tracking-tight text-foreground sm:text-6xl">
-            Interactive world network
-          </h1>
-          <p className="mt-4 text-sm leading-relaxed text-white/64 sm:text-base">
-            Select a country or historical territory to rotate the globe, highlight its position, and open a connected
-            information panel.
-          </p>
-        </div>
+          <Link href="/" className="globe-back-link">
+            <ArrowLeft size={15} aria-hidden="true" />
+            Home
+          </Link>
+        </header>
 
-        <div className="globe-layout">
-          <section className="globe-stage" ref={stageRef}>
-            <div className="globe-country-tab">
+        <div className="globe-workspace">
+          <div className="globe-toolbar">
+            <div className="globe-country-tab" ref={countryMenuRef}>
               <button
+                ref={countryToggleRef}
                 type="button"
                 className="globe-country-tab-toggle"
-                onClick={() => setCountryListOpen((isOpen) => !isOpen)}
+                onClick={() => {
+                  setSearchQuery("");
+                  setCountryListOpen(isOpen => !isOpen);
+                }}
                 aria-expanded={countryListOpen}
-                aria-controls="globe-country-drawer"
+                aria-controls={countryListOpen ? "globe-country-drawer" : undefined}
               >
-                <span>
-                  <Globe2 className="h-4 w-4" />
-                  Countries
-                </span>
-                <small>{selectedProfile?.tag ?? selectedProfile?.iso3s[0] ?? "ALL"}</small>
-                <ChevronDown className="h-4 w-4" />
+                <Globe2 size={18} aria-hidden="true" />
+                <span>Countries</span>
+                <span className="globe-toolbar-selection">{selectedProfile?.displayName ?? "Select a country"}</span>
+                <ChevronDown size={15} aria-hidden="true" />
               </button>
 
               {countryListOpen && (
                 <div id="globe-country-drawer" className="globe-country-drawer">
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/38" />
+                  <div className="globe-country-search">
+                    <Search size={16} aria-hidden="true" />
                     <input
+                      autoFocus
                       value={searchQuery}
-                      onChange={(event) => setSearchQuery(event.target.value)}
-                      className="w-full rounded-xl border border-white/10 bg-white/[0.04] py-3 pl-10 pr-4 text-sm text-foreground outline-none transition placeholder:text-white/30 focus:border-primary/50 focus:ring-1 focus:ring-primary/30"
+                      onChange={event => setSearchQuery(event.target.value)}
+                      aria-label="Search countries"
                       placeholder="Search countries"
                     />
                   </div>
-
                   <div className="globe-country-scroll">
-                    {filteredProfiles.map((profile) => {
-                      const isSelected = profile.id === selectedProfile?.id;
-
-                      return (
-                        <button
-                          key={profile.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedProfileId(isSelected ? null : profile.id);
-                            setCountryListOpen(false);
-                          }}
-                          className="globe-country-button"
-                          data-selected={isSelected ? "true" : undefined}
-                        >
-                          <span>
-                            <strong>{profile.officialName}</strong>
-                            <small>{profile.region} · {profile.alliance}</small>
-                          </span>
-                          <span>{profile.tag ?? (profile.iso3s.length > 1 ? "GROUP" : profile.iso3s[0])}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="globe-country-drawer-note">
-                    Natural Earth 110m countries are loaded locally. Flag overlays are fetched from public image sources.
+                    {filteredProfiles.map(profile => (
+                      <button
+                        key={profile.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedProfileId(profile.id);
+                          setCountryListOpen(false);
+                          countryToggleRef.current?.focus();
+                        }}
+                        className="globe-country-button"
+                        aria-pressed={profile.id === selectedProfile?.id}
+                      >
+                        <span>
+                          <strong>{profile.displayName}</strong>
+                          <small>{profile.region}</small>
+                        </span>
+                        {profile.id === selectedProfile?.id && <span className="globe-selected-dot" aria-hidden="true" />}
+                      </button>
+                    ))}
+                    {!filteredProfiles.length && <p className="globe-no-results">No matching countries.</p>}
                   </div>
                 </div>
               )}
             </div>
+            <p className="globe-map-instructions">
+              <span>Drag to rotate</span><span className="globe-instruction-divider" aria-hidden="true" /><span className="globe-zoom-instruction">Scroll to zoom</span><span className="globe-touch-instruction">Tap a country</span>
+            </p>
+          </div>
 
-            <canvas ref={canvasRef} className="globe-canvas" aria-label="Interactive 3D globe" />
-            <svg className="globe-connector" aria-hidden="true">
-              <line ref={connectorLineRef} opacity="0" />
-            </svg>
-            {selectedProfile && (
-              <div
-                className="globe-info-card"
-                ref={infoCardRef}
-                style={
-                  infoCardPosition
-                    ? {
-                        left: infoCardPosition.x,
-                        top: infoCardPosition.y,
-                        right: "auto",
-                      }
-                    : undefined
-                }
-              >
-                <div className="globe-info-card-header flex items-start justify-between gap-4" onPointerDown={startInfoCardDrag}>
-                  <div>
-                    <p className="text-xs uppercase tracking-[0.22em] text-primary">Selected Country</p>
-                    <h2 className="mt-2 text-2xl font-bold text-foreground">{selectedProfile.officialName}</h2>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedProfileId(null)}
-                    onPointerDown={(event) => event.stopPropagation()}
-                    className="globe-deselect-button"
-                    aria-label="Deselect country"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-                <p className="mt-3 text-sm leading-relaxed text-white/64">
-                  {selectedProfile.description}
-                </p>
-                <div className="mt-5 space-y-3 text-xs text-white/58">
-                  {selectedProfile.researchTitle && selectedProfile.researchUrl && (
-                    <div className="globe-info-row globe-info-row-research">
-                      <span>Research</span>
-                      <a href={selectedProfile.researchUrl} target="_blank" rel="noreferrer">
-                        {selectedProfile.researchTitle}
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                    </div>
-                  )}
-                  <div className="globe-info-row">
-                    <span>Population</span>
-                    <strong>{selectedProfile.population}</strong>
-                  </div>
-                  <div className="globe-info-row">
-                    <span>Region</span>
-                    <strong>{selectedProfile.region}</strong>
-                  </div>
-                  <div className="globe-info-row">
-                    <span>Alliance</span>
-                    <strong>{selectedProfile.alliance}</strong>
-                  </div>
-                  <div className="globe-info-row">
-                    <span>Military strength</span>
-                    <strong>{selectedProfile.militaryStrength}</strong>
-                  </div>
-                  <div className="globe-info-row">
-                    <span>Ruling party</span>
-                    <strong>{selectedProfile.rulingParty}</strong>
-                  </div>
-                  {selectedProfile.communistParty && (
-                    <div className="globe-info-row">
-                      <span>Communist party</span>
-                      {selectedProfile.communistPartyUrl ? (
-                        <a href={selectedProfile.communistPartyUrl} target="_blank" rel="noreferrer">
-                          {selectedProfile.communistParty}
-                          <ExternalLink className="h-3 w-3" />
-                        </a>
-                      ) : (
-                        <strong>{selectedProfile.communistParty}</strong>
+          <div className="globe-layout">
+            <div className="globe-stage" ref={stageRef}>
+              <canvas ref={canvasRef} className="globe-canvas" aria-label="Interactive 3D globe" />
+            </div>
+            <aside className="globe-info-panel" aria-label="Country information">
+              {selectedProfile ? (
+                <div className="globe-info-content" ref={infoCardRef}>
+                  <header className="globe-info-header">
+                    <h2 aria-live="polite">{selectedProfile.officialName}</h2>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedProfileId(null)}
+                      className="globe-deselect-button"
+                      aria-label="Deselect country"
+                    >
+                      <X size={19} aria-hidden="true" />
+                    </button>
+                  </header>
+                  <p className="globe-info-description">{selectedProfile.description}</p>
+
+                  {(archiveLink || (selectedProfile.researchTitle && selectedProfile.researchUrl)) && (
+                    <section className="globe-research" aria-labelledby="globe-research-heading">
+                      <h3 id="globe-research-heading">Research</h3>
+                      {archiveLink && (
+                        <Link href={archiveLink.href} className="globe-research-link globe-archive-link">
+                          <FolderOpen size={17} aria-hidden="true" />
+                          <span>{archiveLink.label} archive</span>
+                          <ArrowRight size={15} aria-hidden="true" />
+                        </Link>
                       )}
-                    </div>
+                      {selectedProfile.researchTitle && selectedProfile.researchUrl && (
+                        <a className="globe-research-link" href={selectedProfile.researchUrl} target="_blank" rel="noopener noreferrer">
+                          <span>{selectedProfile.researchTitle}</span>
+                          <ExternalLink size={15} aria-hidden="true" />
+                        </a>
+                      )}
+                    </section>
                   )}
+
+                  <dl className="globe-info-facts">
+                    <div className="globe-info-row">
+                      <dt>Population</dt>
+                      <dd>{selectedProfile.population}</dd>
+                    </div>
+                    <div className="globe-info-row">
+                      <dt>Region</dt>
+                      <dd>{selectedProfile.region}</dd>
+                    </div>
+                    <div className="globe-info-row">
+                      <dt>Alliance</dt>
+                      <dd>{selectedProfile.alliance}</dd>
+                    </div>
+                    <div className="globe-info-row">
+                      <dt>Military strength</dt>
+                      <dd>{selectedProfile.militaryStrength}</dd>
+                    </div>
+                    <div className="globe-info-row">
+                      <dt>Ruling party</dt>
+                      <dd>{selectedProfile.rulingParty}</dd>
+                    </div>
+                    {selectedProfile.communistParty && (
+                      <div className="globe-info-row">
+                        <dt>Communist party</dt>
+                        <dd>
+                          {selectedProfile.communistPartyUrl ? (
+                            <a href={selectedProfile.communistPartyUrl} target="_blank" rel="noopener noreferrer">
+                              {selectedProfile.communistParty} <ExternalLink size={13} aria-hidden="true" />
+                            </a>
+                          ) : selectedProfile.communistParty}
+                        </dd>
+                      </div>
+                    )}
+                  </dl>
                 </div>
-              </div>
-            )}
-          </section>
+              ) : (
+                <div className="globe-info-empty">
+                  <Globe2 size={28} strokeWidth={1.25} aria-hidden="true" />
+                  <h2>Select a country</h2>
+                  <p>Choose a highlighted territory on the globe or use the country menu to view its information and research.</p>
+                  <button type="button" onClick={() => {
+                    setSearchQuery("");
+                    setCountryListOpen(true);
+                    countryToggleRef.current?.scrollIntoView({ block: "nearest" });
+                  }}>Browse countries <ArrowRight size={15} aria-hidden="true" /></button>
+                </div>
+              )}
+            </aside>
+          </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

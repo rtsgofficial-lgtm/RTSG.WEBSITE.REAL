@@ -120,7 +120,7 @@ const rpcOptions = {
 const trpcClient = trpc.createClient({
   links: [
     splitLink({
-      condition: op => ["upload.image", "users.uploadAvatar", "pdfResources.create", "auth.login", "adminAuth.login", "auth.logout", "adminAuth.logout", "auth.me", "adminAuth.verify"].includes(op.path),
+      condition: op => ["youtube.getLatestVideo", "substack.getLatestPost", "upload.image", "users.uploadAvatar", "pdfResources.create", "auth.login", "adminAuth.login", "auth.logout", "adminAuth.logout", "auth.me", "adminAuth.verify"].includes(op.path),
       true: httpLink(rpcOptions),
       false: httpBatchLink({ ...rpcOptions, maxItems: 30 }),
     }),

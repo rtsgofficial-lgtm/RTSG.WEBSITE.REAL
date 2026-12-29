@@ -1,46 +1,58 @@
-/** Progressive enhancement: reveal each card once as it gets into view.
- * The cards stay readable if IntersectionObserver is unavailable or motion is reduced. */
+export function getHomeCardRevealProgress(top: number, height: number, viewportHeight: number) {
+  // Cap the reveal distance so tall cards can still open on short screens.
+  const distance = Math.max(1, Math.min(height, viewportHeight * 0.4));
+  return Math.min(1, Math.max(0, (viewportHeight - top) / distance));
+}
+
 export function observeHomeCardReveals(root: HTMLElement) {
   const motionPreference = window.matchMedia("(prefers-reduced-motion: reduce)");
-  if (motionPreference.matches || typeof IntersectionObserver === "undefined") return () => {};
-
   const cards = Array.from(root.querySelectorAll<HTMLElement>("[data-home-reveal]"));
-  const pending = new Set(cards);
+  let frame: number | null = null;
 
-  function reveal(card: HTMLElement, immediate = false) {
-    if (!pending.delete(card)) return;
-    card.dataset.homeRevealState = immediate ? "ready" : "revealed";
-    observer.unobserve(card);
+  function update() {
+    frame = null;
+    const viewportHeight = document.documentElement.clientHeight;
+    const progress = cards.map(card => {
+      if (motionPreference.matches) return 1;
+      const { top, height } = card.getBoundingClientRect();
+      return getHomeCardRevealProgress(top, height, viewportHeight);
+    });
+
+    cards.forEach((card, index) => {
+      const value = progress[index];
+      if (value === 1) {
+        delete card.dataset.homeRevealState;
+        card.style.removeProperty("--card-reveal-progress");
+      } else {
+        card.dataset.homeRevealState = value === 0 ? "folded" : "unfolding";
+        card.style.setProperty("--card-reveal-progress", String(value));
+      }
+    });
   }
 
-  const observer = new IntersectionObserver(entries => {
-    for (const entry of entries) {
-      if (entry.isIntersecting && entry.intersectionRatio >= .12) reveal(entry.target as HTMLElement);
-    }
-  }, { threshold: .12, rootMargin: "0px 0px -5% 0px" });
-
-  for (const card of cards) {
-    card.dataset.homeRevealState = "pending";
-    observer.observe(card);
+  function scheduleUpdate() {
+    if (frame === null) frame = window.requestAnimationFrame(update);
   }
 
-  const revealOnFocus = (event: FocusEvent) => {
-    if (!(event.target instanceof Element)) return;
-    const card = event.target.closest<HTMLElement>("[data-home-reveal]");
-    if (card) reveal(card, true);
-  };
-  const onMotionChange = () => {
-    if (motionPreference.matches) {
-      pending.forEach(card => reveal(card, true));
-    }
-  };
+  const resizeObserver = typeof ResizeObserver === "undefined"
+    ? null
+    : new ResizeObserver(scheduleUpdate);
+  resizeObserver?.observe(root);
+  cards.forEach(card => resizeObserver?.observe(card));
+  window.addEventListener("scroll", scheduleUpdate, { passive: true });
+  window.addEventListener("resize", scheduleUpdate);
+  motionPreference.addEventListener("change", scheduleUpdate);
+  update();
 
-  root.addEventListener("focusin", revealOnFocus);
-  motionPreference.addEventListener("change", onMotionChange);
   return () => {
-    observer.disconnect();
-    root.removeEventListener("focusin", revealOnFocus);
-    motionPreference.removeEventListener("change", onMotionChange);
-    for (const card of cards) delete card.dataset.homeRevealState;
+    if (frame !== null) window.cancelAnimationFrame(frame);
+    resizeObserver?.disconnect();
+    window.removeEventListener("scroll", scheduleUpdate);
+    window.removeEventListener("resize", scheduleUpdate);
+    motionPreference.removeEventListener("change", scheduleUpdate);
+    for (const card of cards) {
+      delete card.dataset.homeRevealState;
+      card.style.removeProperty("--card-reveal-progress");
+    }
   };
 }

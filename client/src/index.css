@@ -543,145 +543,256 @@
     animation: worldTerminalCursor 900ms steps(2, jump-none) infinite;
   }
 
-  .globe-layout {
-    display: block;
+  .globe-shell {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    max-width: 104rem;
+    margin: 0 auto;
+    padding: clamp(1.25rem, 2vw, 2rem) clamp(1rem, 3vw, 3rem) 2.5rem;
   }
 
-  .globe-stage {
+  .globe-page-header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 1.15rem;
+  }
+
+  .globe-page-header h1 {
+    font-size: clamp(2rem, 2.75vw, 2.8rem);
+    font-weight: 650;
+    letter-spacing: -0.045em;
+    line-height: 1.05;
+    color: oklch(0.97 0 0);
+  }
+
+  .globe-page-header p {
+    margin-top: 0.55rem;
+    color: oklch(0.72 0 0);
+    font-size: 0.9rem;
+    line-height: 1.55;
+  }
+
+  .globe-back-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.35rem 0;
+    flex-shrink: 0;
+    color: oklch(0.7 0 0);
+    font-size: 0.8rem;
+    transition: color 160ms ease;
+  }
+
+  .globe-workspace {
+    --globe-stage-height: clamp(420px, calc(100svh - 270px), 820px);
+    border-top: 1px solid oklch(1 0 0 / 15%);
+    border-bottom: 1px solid oklch(1 0 0 / 13%);
+  }
+
+  .globe-toolbar {
     position: relative;
-    min-height: clamp(640px, 76vh, 860px);
-    overflow: hidden;
-    border-radius: 1.5rem;
-    border: 1px solid oklch(1 0 0 / 14%);
-    background:
-      radial-gradient(
-        circle at 50% 45%,
-        oklch(0.72 0.04 45 / 8%),
-        transparent 19rem
-      ),
-      radial-gradient(
-        circle at 37% 50%,
-        oklch(0.55 0.22 25 / 12%),
-        transparent 26rem
-      ),
-      linear-gradient(145deg, oklch(1 0 0 / 8%), transparent 25%),
-      oklch(0.035 0 0 / 66%);
-    box-shadow:
-      0 1px 0 oklch(1 0 0 / 12%) inset,
-      0 0 0 1px oklch(1 0 0 / 4%) inset,
-      0 24px 80px oklch(0 0 0 / 58%),
-      0 0 80px oklch(0.55 0.22 25 / 12%);
-    backdrop-filter: blur(24px) saturate(1.25);
+    z-index: 6;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    min-height: 3.45rem;
+    border-bottom: 1px solid oklch(1 0 0 / 9%);
   }
 
   .globe-country-tab {
-    position: absolute;
-    left: 1.25rem;
-    top: 1.25rem;
-    z-index: 6;
-    width: min(31rem, calc(100% - 2.5rem));
+    position: relative;
+    min-width: 0;
   }
 
   .globe-country-tab-toggle {
     display: inline-flex;
-    min-height: 2.9rem;
     align-items: center;
-    gap: 0.75rem;
-    border-radius: 999px;
-    border: 1px solid oklch(1 0 0 / 12%);
-    background: oklch(0.045 0 0 / 70%);
-    color: oklch(1 0 0 / 82%);
-    padding: 0.68rem 0.9rem 0.68rem 1rem;
-    box-shadow:
-      0 1px 0 oklch(1 0 0 / 12%) inset,
-      0 14px 46px oklch(0 0 0 / 38%);
-    backdrop-filter: blur(18px) saturate(1.25);
-    transition:
-      border-color 160ms ease,
-      background 160ms ease,
-      color 160ms ease;
+    min-height: 3.4rem;
+    max-width: 100%;
+    gap: 0.65rem;
+    padding: 0.55rem 0.8rem 0.55rem 0;
+    color: oklch(0.94 0 0);
+    font-size: 0.88rem;
+    font-weight: 600;
+    text-align: left;
+    transition: color 160ms ease;
   }
 
-  .globe-country-tab-toggle:hover,
-  .globe-country-tab-toggle[aria-expanded="true"] {
-    border-color: oklch(0.55 0.22 25 / 44%);
-    background: oklch(0.055 0 0 / 82%);
-    color: oklch(1 0 0);
+  .globe-country-tab-toggle > svg:first-child {
+    color: oklch(0.71 0.19 22);
+    flex-shrink: 0;
   }
 
-  .globe-country-tab-toggle > span {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
-    font-size: 0.86rem;
-    font-weight: 700;
+  .globe-toolbar-selection {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 400;
+    color: oklch(0.7 0 0);
+    border-left: 1px solid oklch(1 0 0 / 15%);
+    padding-left: 0.75rem;
   }
 
-  .globe-country-tab-toggle small {
-    border-radius: 999px;
-    background: oklch(0.55 0.22 25 / 16%);
-    color: oklch(0.72 0.24 25);
-    font-size: 0.7rem;
-    font-weight: 800;
-    letter-spacing: 0.08em;
-    padding: 0.22rem 0.46rem;
-  }
-
-  .globe-country-tab-toggle svg:last-child {
+  .globe-country-tab-toggle > svg:last-child {
+    flex-shrink: 0;
+    color: oklch(0.66 0 0);
     transition: transform 160ms ease;
   }
 
-  .globe-country-tab-toggle[aria-expanded="true"] svg:last-child {
+  .globe-country-tab-toggle[aria-expanded="true"] > svg:last-child {
     transform: rotate(180deg);
   }
 
+  .globe-country-tab-toggle:hover,
+  .globe-back-link:hover {
+    color: oklch(0.78 0.17 20);
+  }
+
   .globe-country-drawer {
-    margin-top: 0.75rem;
-    max-height: min(34rem, calc(76vh - 7rem));
-    overflow: hidden;
-    border-radius: 1.25rem;
-    border: 1px solid oklch(1 0 0 / 11%);
-    background: oklch(0.035 0 0 / 78%);
-    box-shadow:
-      0 1px 0 oklch(1 0 0 / 10%) inset,
-      0 20px 70px oklch(0 0 0 / 52%),
-      0 0 42px oklch(0.55 0.22 25 / 10%);
-    padding: 0.95rem;
-    backdrop-filter: blur(24px) saturate(1.25);
+    position: absolute;
+    z-index: 7;
+    top: calc(100% + 1px);
+    left: 0;
+    width: min(22rem, calc(100vw - 2rem));
+    padding: 0.8rem;
+    border: 1px solid oklch(1 0 0 / 15%);
+    border-top: 2px solid oklch(0.62 0.23 25);
+    background: oklch(0.105 0 0);
+    box-shadow: 0 12px 35px rgb(0 0 0 / 45%);
     animation: globeCountryDrawerIn 180ms ease both;
   }
 
+  .globe-country-search {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.3rem 0.45rem 0.6rem;
+    border-bottom: 1px solid oklch(1 0 0 / 15%);
+    color: oklch(0.65 0 0);
+  }
+
+  .globe-country-search input {
+    width: 100%;
+    min-width: 0;
+    padding: 0.4rem 0;
+    color: oklch(0.95 0 0);
+    font-size: 0.85rem;
+    background: transparent;
+    border: 0;
+    outline: none;
+  }
+
+  .globe-country-search:focus-within {
+    border-bottom-color: oklch(0.68 0.23 25);
+  }
+
   .globe-country-scroll {
-    margin-top: 0.85rem;
-    max-height: min(23rem, calc(76vh - 15rem));
+    max-height: min(25rem, 52vh);
+    margin-top: 0.35rem;
     overflow-y: auto;
-    padding-right: 0.25rem;
+    scrollbar-width: thin;
+    scrollbar-color: oklch(0.35 0 0) transparent;
   }
 
-  .globe-country-drawer ::-webkit-scrollbar {
+  .globe-country-button {
+    display: flex;
+    width: 100%;
+    min-height: 3.3rem;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    border-bottom: 1px solid oklch(1 0 0 / 6%);
+    padding: 0.65rem 0.55rem;
+    text-align: left;
+    transition: background-color 150ms ease;
+  }
+
+  .globe-country-button:hover,
+  .globe-country-button[aria-pressed="true"] {
+    background: oklch(0.55 0.22 25 / 13%);
+  }
+
+  .globe-country-button[aria-pressed="true"] {
+    box-shadow: inset 2px 0 0 oklch(0.65 0.23 25);
+  }
+
+  .globe-country-button strong {
+    display: block;
+    color: oklch(0.93 0 0);
+    font-size: 0.88rem;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+
+  .globe-country-button small {
+    display: block;
+    margin-top: 0.15rem;
+    color: oklch(0.66 0 0);
+    font-size: 0.73rem;
+  }
+
+  .globe-selected-dot {
+    flex: 0 0 auto;
     width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: oklch(0.73 0.23 25);
+    box-shadow: 0 0 8px oklch(0.64 0.22 25 / 65%);
   }
 
-  .globe-country-drawer ::-webkit-scrollbar-thumb {
-    border-radius: 999px;
-    background: oklch(0.55 0.22 25 / 38%);
+  .globe-no-results {
+    padding: 1rem 0.6rem;
+    font-size: 0.85rem;
+    color: oklch(0.7 0 0);
   }
 
-  .globe-country-drawer-note {
-    margin-top: 0.85rem;
-    border-radius: 0.95rem;
-    border: 1px solid oklch(1 0 0 / 8%);
-    background: oklch(1 0 0 / 3.5%);
-    padding: 0.8rem;
-    color: oklch(1 0 0 / 42%);
-    font-size: 0.72rem;
-    line-height: 1.45;
+  .globe-map-instructions {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    color: oklch(0.65 0 0);
+    font-size: 0.74rem;
+    white-space: nowrap;
+  }
+
+  .globe-instruction-divider {
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: oklch(0.49 0 0);
+  }
+
+  .globe-touch-instruction {
+    display: none;
+  }
+
+  .globe-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(19.5rem, 26%);
+    align-items: stretch;
+  }
+
+  .globe-stage {
+    position: relative;
+    min-width: 0;
+    height: var(--globe-stage-height);
+    overflow: hidden;
+    background:
+      radial-gradient(ellipse at 47% 51%, oklch(0.49 0.2 25 / 12%), transparent 55%),
+      radial-gradient(ellipse at 51% 48%, oklch(1 0 0 / 4%), transparent 72%);
   }
 
   .globe-canvas {
     position: absolute;
     inset: 0;
     z-index: 1;
+    display: block;
     width: 100%;
     height: 100%;
     cursor: grab;
@@ -692,221 +803,275 @@
     cursor: grabbing;
   }
 
-  .globe-connector {
-    position: absolute;
-    inset: 0;
-    z-index: 3;
-    width: 100%;
+  .globe-info-panel {
+    min-width: 0;
+    height: var(--globe-stage-height);
+    border-left: 1px solid oklch(1 0 0 / 12%);
+    background: oklch(0.065 0 0 / 42%);
+  }
+
+  .globe-info-content {
     height: 100%;
-    pointer-events: none;
-  }
-
-  .globe-connector line {
-    stroke: oklch(0.72 0.24 25 / 82%);
-    stroke-width: 1.5;
-    stroke-dasharray: 4 7;
-    filter: drop-shadow(0 0 8px oklch(0.55 0.22 25 / 75%));
-  }
-
-  .globe-info-card {
-    position: absolute;
-    right: 1.25rem;
-    top: 1.25rem;
-    z-index: 4;
-    width: min(330px, calc(100% - 2.5rem));
-    max-height: min(520px, calc(100% - 2.5rem));
     overflow-y: auto;
-    border-radius: 1.25rem;
-    border: 1px solid oklch(1 0 0 / 12%);
-    background: oklch(0.045 0 0 / 68%);
-    box-shadow:
-      0 1px 0 oklch(1 0 0 / 13%) inset,
-      0 18px 60px oklch(0 0 0 / 52%),
-      0 0 44px oklch(0.55 0.22 25 / 12%);
-    padding: 1rem;
-    backdrop-filter: blur(22px) saturate(1.3);
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: oklch(0.35 0 0) transparent;
+    padding: 1.65rem clamp(1.25rem, 2.1vw, 2rem) 1.5rem;
   }
 
-  .globe-info-card::-webkit-scrollbar {
-    width: 6px;
+  .globe-info-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.9rem;
   }
 
-  .globe-info-card::-webkit-scrollbar-thumb {
-    border-radius: 999px;
-    background: oklch(0.55 0.22 25 / 38%);
-  }
-
-  .globe-info-card-header {
-    cursor: move;
-    user-select: none;
-    touch-action: none;
-  }
-
-  .globe-info-card h2 {
-    font-size: 1.25rem;
-    line-height: 1.18;
+  .globe-info-header h2,
+  .globe-info-empty h2 {
+    color: oklch(0.97 0 0);
+    font-size: clamp(1.45rem, 2vw, 1.8rem);
+    font-weight: 650;
+    letter-spacing: -0.03em;
+    line-height: 1.15;
+    overflow-wrap: anywhere;
   }
 
   .globe-deselect-button {
     display: inline-grid;
     flex: 0 0 auto;
-    width: 2rem;
-    height: 2rem;
     place-items: center;
-    border-radius: 999px;
-    border: 1px solid oklch(1 0 0 / 12%);
-    color: oklch(1 0 0 / 70%);
-    background: oklch(1 0 0 / 5%);
-    transition:
-      border-color 160ms ease,
-      color 160ms ease,
-      background 160ms ease;
+    width: 1.9rem;
+    height: 1.9rem;
+    color: oklch(0.66 0 0);
+    transition: color 160ms ease, background 160ms ease;
   }
 
   .globe-deselect-button:hover {
-    border-color: oklch(0.62 0.25 25 / 55%);
-    color: oklch(1 0 0);
-    background: oklch(0.55 0.22 25 / 14%);
+    color: oklch(0.94 0 0);
+    background: oklch(1 0 0 / 7%);
+  }
+
+  .globe-info-description {
+    margin-top: 0.85rem;
+    color: oklch(0.75 0 0);
+    font-size: 0.86rem;
+    line-height: 1.65;
+  }
+
+  .globe-research {
+    margin-top: 1.4rem;
+    padding: 1rem 0 0.7rem;
+    border-top: 1px solid oklch(1 0 0 / 13%);
+    border-bottom: 1px solid oklch(1 0 0 / 13%);
+  }
+
+  .globe-research h3 {
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: oklch(0.73 0 0);
+    margin-bottom: 0.45rem;
+  }
+
+  .globe-research-link {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.55rem;
+    padding: 0.5rem 0;
+    color: oklch(0.85 0 0);
+    font-size: 0.85rem;
+    line-height: 1.4;
+    transition: color 160ms ease;
+  }
+
+  .globe-research-link span {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .globe-research-link svg {
+    flex: 0 0 auto;
+    margin-top: 0.13rem;
+  }
+
+  .globe-archive-link {
+    color: oklch(0.78 0.17 23);
+    font-weight: 600;
+  }
+
+  .globe-research-link:hover,
+  .globe-info-row a:hover {
+    color: oklch(0.85 0.14 22);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .globe-info-facts {
+    margin-top: 0.4rem;
   }
 
   .globe-info-row {
     display: grid;
-    grid-template-columns: 6.5rem minmax(0, 1fr);
+    grid-template-columns: minmax(5.5rem, 31%) minmax(0, 1fr);
     gap: 0.85rem;
-    align-items: start;
-    border-radius: 0.85rem;
-    border: 1px solid oklch(1 0 0 / 8%);
-    background: oklch(1 0 0 / 4%);
-    padding: 0.72rem 0.78rem;
+    padding: 0.8rem 0;
+    border-bottom: 1px solid oklch(1 0 0 / 8%);
+    font-size: 0.82rem;
+    line-height: 1.55;
   }
 
-  .globe-info-row span {
-    color: oklch(1 0 0 / 38%);
+  .globe-info-row:last-child {
+    border-bottom: 0;
   }
 
-  .globe-info-row strong,
+  .globe-info-row dt {
+    color: oklch(0.66 0 0);
+  }
+
+  .globe-info-row dd {
+    margin: 0;
+    color: oklch(0.91 0 0);
+    overflow-wrap: anywhere;
+  }
+
   .globe-info-row a {
-    color: oklch(1 0 0 / 84%);
-    font-weight: 600;
-    line-height: 1.35;
+    color: oklch(0.89 0.055 22);
   }
 
-  .globe-info-row a {
+  .globe-info-row a svg {
+    display: inline-block;
+    vertical-align: -0.12em;
+  }
+
+  .globe-info-empty {
+    min-height: 100%;
+    padding: 2rem clamp(1.25rem, 2.1vw, 2rem);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 0.9rem;
+  }
+
+  .globe-info-empty > svg {
+    color: oklch(0.7 0.19 25);
+  }
+
+  .globe-info-empty p {
+    color: oklch(0.72 0 0);
+    font-size: 0.86rem;
+    line-height: 1.6;
+  }
+
+  .globe-info-empty button {
     display: inline-flex;
     align-items: center;
-    gap: 0.35rem;
-    text-decoration: none;
+    gap: 0.45rem;
+    color: oklch(0.76 0.2 24);
+    font-size: 0.85rem;
+    padding: 0.25rem 0;
   }
 
-  .globe-info-row a:hover {
-    color: oklch(0.72 0.24 25);
+  .globe-workspace button:focus-visible,
+  .globe-workspace a:focus-visible,
+  .globe-back-link:focus-visible {
+    outline: 2px solid oklch(0.75 0.2 25);
+    outline-offset: 3px;
   }
 
-  .globe-info-row-research {
-    border-color: oklch(0.55 0.22 25 / 24%);
-    background: oklch(0.55 0.22 25 / 8%);
-  }
+  @media (max-width: 960px) {
+    .globe-workspace {
+      --globe-stage-height: clamp(420px, 65svh, 650px);
+    }
 
-  .globe-country-button {
-    display: flex;
-    width: 100%;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 0.9rem;
-    border-top: 1px solid oklch(1 0 0 / 8%);
-    background: transparent;
-    padding: 0.82rem 0.35rem;
-    text-align: left;
-    transition:
-      background 160ms ease,
-      color 160ms ease;
-  }
+    .globe-layout {
+      grid-template-columns: minmax(0, 1fr);
+    }
 
-  .globe-country-button:first-child {
-    border-top: 0;
-  }
+    .globe-info-panel {
+      height: auto;
+      border-left: 0;
+      border-top: 1px solid oklch(1 0 0 / 12%);
+    }
 
-  .globe-country-button:hover,
-  .globe-country-button[data-selected="true"] {
-    background: linear-gradient(
-      90deg,
-      oklch(0.55 0.22 25 / 12%),
-      transparent 82%
-    );
-  }
+    .globe-info-content {
+      height: auto;
+      max-width: 48rem;
+      padding: 1.5rem 0.5rem;
+      margin: 0 auto;
+      overflow-y: visible;
+    }
 
-  .globe-country-button[data-selected="true"] {
-    box-shadow: 2px 0 0 oklch(0.62 0.25 25) inset;
-  }
-
-  .globe-country-button strong {
-    display: block;
-    color: oklch(0.95 0 0);
-    font-size: 0.9rem;
-    font-weight: 700;
-    line-height: 1.15;
-  }
-
-  .globe-country-button small {
-    display: block;
-    margin-top: 0.25rem;
-    color: oklch(1 0 0 / 42%);
-    font-size: 0.72rem;
-    line-height: 1.35;
-  }
-
-  .globe-country-button > span:last-child {
-    flex: 0 0 auto;
-    color: oklch(0.55 0.22 25);
-    font-size: 0.72rem;
-    font-weight: 800;
-    letter-spacing: 0.08em;
-  }
-
-  @media (max-width: 1023px) {
-    .globe-stage {
-      min-height: 620px;
+    .globe-info-empty {
+      min-height: auto;
+      padding: 1.5rem 0.5rem;
     }
   }
 
   @media (max-width: 640px) {
-    .globe-stage {
-      min-height: 560px;
-      border-radius: 1.15rem;
+    .globe-shell {
+      padding: 1.5rem 1rem 2rem;
+    }
+
+    .globe-page-header {
+      align-items: flex-start;
+      margin-bottom: 1.1rem;
+    }
+
+    .globe-page-header p {
+      font-size: 0.83rem;
+    }
+
+    .globe-back-link {
+      margin-top: 0.3rem;
+    }
+
+    .globe-toolbar {
+      flex-wrap: wrap;
+      gap: 0;
     }
 
     .globe-country-tab {
-      left: 1rem;
-      top: 1rem;
-      width: calc(100% - 2rem);
+      max-width: 100%;
     }
 
     .globe-country-tab-toggle {
+      min-height: 3rem;
+      max-width: 100%;
+    }
+
+    .globe-map-instructions {
       width: 100%;
-      justify-content: space-between;
+      padding: 0 0 0.7rem;
     }
 
-    .globe-country-drawer {
-      max-height: 23rem;
+    .globe-zoom-instruction {
+      display: none;
     }
 
-    .globe-country-scroll {
-      max-height: 14.5rem;
+    .globe-touch-instruction {
+      display: inline;
     }
 
-    .globe-info-card {
-      bottom: 1rem;
-      left: 1rem;
-      right: 1rem;
-      top: auto;
-      width: auto;
-      max-height: 50%;
-      overflow-y: auto;
+    .globe-workspace {
+      --globe-stage-height: clamp(340px, 54svh, 490px);
+    }
+
+    .globe-info-content {
+      padding: 1.35rem 0;
     }
 
     .globe-info-row {
-      grid-template-columns: 1fr;
-      gap: 0.25rem;
+      grid-template-columns: minmax(5.25rem, 30%) minmax(0, 1fr);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .globe-country-drawer {
+      animation: none;
     }
   }
 

@@ -643,14 +643,13 @@ export default function Archive() {
   ] as const;
   const clearFilters = () => { setFilterReset(v => v + 1); change({ tag: null, author: null, type: null, from: null, to: null, archived: null, entry: null }); };
   function authOption(option: string) {
+    const returnTo = encodeURIComponent(`/archive${search ? `?${search}` : ""}`);
     if (option === "01" || option === "1")
-      navigate(
-        `/login?next=${encodeURIComponent(`/archive${search ? `?${search}` : ""}`)}`
-      );
+      navigate(`/login?next=${returnTo}`);
     if (option === "02" || option === "2")
-      navigate("/login?mode=register&next=%2Farchive");
+      navigate(`/login?mode=register&next=${returnTo}`);
     if (option === "03" || option === "3")
-      user ? checkout.mutate() : navigate("/login?next=%2Farchive");
+      user ? checkout.mutate() : navigate(`/login?next=${returnTo}`);
     if ((option === "04" || option === "4") && status.data?.codeEnabled)
       setShowCode(true);
     if (option === "05" || option === "5") navigate("/resources");

@@ -1,6 +1,7 @@
 import { Link } from "wouter";
-import { ArrowDown, Newspaper, Twitter, Youtube, ExternalLink, MessageCircle } from "lucide-react";
+import { ArrowDown, Newspaper, Twitter, Youtube, ExternalLink, MessageCircle, Play } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
+import HomeSupportPopup from "@/components/HomeSupportPopup";
 import { useState, useEffect, useLayoutEffect, useRef, type MouseEvent, type PointerEvent } from "react";
 import { trpc } from "@/lib/trpc";
 import { scheduleHeroIntro } from "@/lib/heroIntro";
@@ -20,6 +21,8 @@ export default function Home() {
   const [heroRevealed, setHeroRevealed] = useState(() => typeof window !== "undefined" &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [showLowerVideo, setShowLowerVideo] = useState(() => !window.matchMedia("(max-width: 767px), (prefers-reduced-motion: reduce)").matches);
+  const [lowerVideoNearViewport, setLowerVideoNearViewport] = useState(false);
+  const [playingVideoId, setPlayingVideoId] = useState<string | null>(null);
   const [discordSectionVisible, setDiscordSectionVisible] = useState(false);
   const [isScrollingUp, setIsScrollingUp] = useState(false);
   const discordSectionRef = useRef<HTMLElement>(null);
@@ -71,6 +74,19 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
+    const media = homeMediaRef.current;
+    if (!showLowerVideo || lowerVideoNearViewport || !media || typeof IntersectionObserver === "undefined") return;
+
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      setLowerVideoNearViewport(true);
+      observer.disconnect();
+    });
+    observer.observe(media);
+    return () => observer.disconnect();
+  }, [showLowerVideo, lowerVideoNearViewport]);
+
+  useEffect(() => {
     const section = discordSectionRef.current;
     if (!section) return;
 
@@ -85,7 +101,7 @@ export default function Home() {
     return () => observer.disconnect();
   }, []);
 
-  const { data: latestVideo, isLoading: videoLoading } = trpc.youtube.getLatestVideo.useQuery(undefined, {
+  const { data: latestVideo } = trpc.youtube.getLatestVideo.useQuery(undefined, {
     staleTime: 5 * 60 * 1000, // cache for 5 minutes
     retry: 1,
   });
@@ -150,6 +166,7 @@ export default function Home() {
 
   return (
     <div className="home-editorial min-h-[80vh] flex flex-col">
+      <HomeSupportPopup />
       {/* Hero Section */}
       <div
         className="home-lander"
@@ -199,7 +216,7 @@ export default function Home() {
       </div>
 
       <div id="home-media" ref={homeMediaRef} tabIndex={-1} className="home-lower-ambient">
-        {showLowerVideo && <video
+        {showLowerVideo && lowerVideoNearViewport && <video
           autoPlay
           loop
           muted
@@ -306,6 +323,8 @@ export default function Home() {
                       <img
                         src={latestSubstackPost.imageUrl}
                         alt=""
+                        loading="lazy"
+                        decoding="async"
                         className="h-full w-full object-cover opacity-82 transition duration-500 group-hover:scale-105 group-hover:opacity-100"
                       />
                     ) : (
@@ -371,28 +390,37 @@ export default function Home() {
                 </a>
               </div>
 
-              {/* Video embed */}
-              {videoLoading ? (
-                <div className="flex flex-1 flex-col">
-                  <Skeleton className="w-full aspect-video rounded-xl bg-white/5" />
-                  <div className="mt-5 space-y-3">
-                    <Skeleton className="h-5 w-2/3 rounded bg-white/5" />
-                    <Skeleton className="h-4 w-1/2 rounded bg-white/5" />
-                  </div>
-                </div>
-              ) : latestVideo ? (
+              {latestVideo ? (
                 <div className="flex flex-1 flex-col">
                   <div className="relative w-full rounded-xl overflow-hidden bg-black/40 border border-white/10"
                     style={{ aspectRatio: "16/9" }}>
-                    <iframe
-                      src={`${getYouTubeEmbedUrl(latestVideo)}?rel=0&modestbranding=1&color=white`}
-                      title={latestVideo.title || "RTSG Latest Video"}
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                      loading="lazy"
-                      allowFullScreen
-                      className="absolute inset-0 w-full h-full"
-                      style={{ border: "none" }}
-                    />
+                    {playingVideoId === latestVideo.videoId ? (
+                      <iframe
+                        src={`${getYouTubeEmbedUrl(latestVideo)}?autoplay=1&rel=0`}
+                        title={latestVideo.title || "RTSG Latest Video"}
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                        allowFullScreen
+                        className="absolute inset-0 size-full border-0"
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label={`Play ${latestVideo.title || "latest RTSG video"}`}
+                        onClick={() => setPlayingVideoId(latestVideo.videoId)}
+                        className="group absolute inset-0 grid size-full place-items-center focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+                      >
+                        <img
+                          src={latestVideo.thumbnail || YOUTUBE_FALLBACK_IMAGE}
+                          alt=""
+                          loading="lazy"
+                          decoding="async"
+                          className="absolute inset-0 size-full object-cover opacity-75 transition-opacity group-hover:opacity-100"
+                        />
+                        <span className="relative grid size-14 place-items-center rounded-full bg-black/80 text-white transition-colors group-hover:bg-primary">
+                          <Play className="size-6 fill-current" aria-hidden="true" />
+                        </span>
+                      </button>
+                    )}
                   </div>
                   <div className="mt-5 flex min-w-0 flex-1 flex-col">
                     <h3 className="line-clamp-2 text-xl font-bold leading-tight text-foreground">
@@ -424,6 +452,8 @@ export default function Home() {
                     src={YOUTUBE_FALLBACK_IMAGE}
                     alt=""
                     aria-hidden="true"
+                    loading="lazy"
+                    decoding="async"
                     className="absolute inset-0 w-full h-full object-cover blur-sm scale-100 opacity-40 transition-all duration-500 group-hover:opacity-75 group-hover:scale-110"
                   />
 
