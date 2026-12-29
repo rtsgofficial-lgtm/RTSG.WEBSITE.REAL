@@ -5,17 +5,119 @@ import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import {
+  Archive as ArchiveIcon, ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Check,
+  Copy, Download, ExternalLink, FileText, Folder, FolderOpen, LayoutGrid,
+  Link2, LockKeyhole, LogOut, Monitor, Pencil, Pin, Plus, Search, SlidersHorizontal,
+  UserRound, X,
+} from "lucide-react";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../../server/routers";
 import "./archive.css";
 
 type Entry =
   inferRouterOutputs<AppRouter>["archive"]["entries"]["items"][number];
+type Directory = inferRouterOutputs<AppRouter>["archive"]["directories"][number];
 
-function RequestCopyButton({ entryId }: { entryId: number }) {
+// Existing seed names are Discord-style slugs. Present friendly labels without
+// changing any stored directory names, identifiers, links or search scopes.
+const directoryAliases: Record<string, string> = {
+  "russia-tzarist": "Tsarist Russia",
+  "russia-soviet": "Soviet Russia",
+  "russia-modern": "Modern Russia",
+  "communist-yugo": "Communist Yugoslavia",
+  "communist-albania": "Communist Albania",
+  "china-communist": "Communist China",
+  "china-other": "Other Chinese history",
+  "korea-north": "North Korea",
+  "korea-south": "South Korea",
+  "subcontinent-pk-bd-in": "Indian subcontinent (Pakistan, Bangladesh, India)",
+  "saudi-arabia-gcc": "Saudi Arabia & GCC",
+  "azerbaijan-armenia": "Azerbaijan & Armenia",
+  "israel-palestine": "Israel & Palestine",
+  "ethiopia-eritrea": "Ethiopia & Eritrea",
+  "technology-ai": "Technology & AI",
+  "news-feed-sources": "News feed sources",
+  "useful-sites-blogs": "Useful sites & blogs",
+  "labortime": "Labor time",
+  "covid-19": "COVID-19",
+  "european-union": "European Union",
+  "trump-second-term": "Trump’s second term",
+  "lend-lease": "Lend-Lease",
+  "smo": "SMO", "wlf": "WLF", "mrp": "MRP", "ngos": "NGOs",
+  "other-misc": "Other / miscellaneous",
+};
+function directoryLabel(directory: Directory | undefined, fallback = "") {
+  if (!directory) return fallback;
+  if (!directory.parentId || directory.name !== directory.id) return directory.name;
+  return directoryAliases[directory.id] || directory.name.split("-").map(word =>
+    word.charAt(0).toUpperCase() + word.slice(1)
+  ).join(" ");
+}
+function sourceDate(date: Date | string) {
+  return new Date(date).toLocaleDateString(undefined, {
+    day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
+  });
+}
+function sourceHost(url: string) {
+  try { return new URL(url).hostname.replace(/^www\./, ""); }
+  catch { return "Original source"; }
+}
+
+function EntryBody({ body, full }: { body: string; full: boolean }) {
+  const [expanded, setExpanded] = useState(false);
+  if (!body.trim()) return null;
+  // Keep short notes intact. Long records open in place, and a permalink
+  // displays the complete record immediately.
+  const lines = body.split("\n");
+  const lineLimit = lines.length > 12 ? lines.slice(0, 12).join("\n").length : body.length;
+  const limit = Math.min(1400, lineLimit);
+  const long = body.length > limit + 30;
+  const preview = body.slice(0, limit);
+  const boundary = Math.max(preview.lastIndexOf("\n\n"), preview.lastIndexOf("\n"));
+  const cut = boundary > 250 ? boundary : preview.lastIndexOf(" ") > 250 ? preview.lastIndexOf(" ") : limit;
+  const clipped = long && !full && !expanded;
+  return (
+    <div className="archive-entry-body">
+      <div className="archive-markdown">
+        <Markdown text={clipped ? body.slice(0, cut).trimEnd().replace(/[.…]+$/, "") + "…" : body} />
+      </div>
+      {long && !full && (
+        <button type="button" className="archive-read-more" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>
+          {expanded ? "Show less" : "Read full text"} <ChevronDown size={15} className={expanded ? "is-expanded" : ""} aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function RequestCopyButton({ entryId, requestedUntil }: { entryId: number; requestedUntil: number | null }) {
   const [open, setOpen] = useState(false);
+  const [locallyRequestedUntil, setLocallyRequestedUntil] = useState(0);
+  const [now, setNow] = useState(Date.now);
+  const utils = trpc.useUtils();
+  const until = Math.max(requestedUntil || 0, locallyRequestedUntil);
+  const alreadyRequested = until > now;
+  useEffect(() => {
+    setNow(Date.now());
+    if (until <= Date.now()) return;
+    const timer = window.setTimeout(() => {
+      setNow(Date.now());
+    }, until - Date.now() + 100);
+    const syncTime = () => setNow(Date.now());
+    window.addEventListener("focus", syncTime);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", syncTime);
+    };
+  }, [until]);
   const request = trpc.archive.requestCopy.useMutation({
-    onSuccess: () => setOpen(true),
+    onSuccess: result => {
+      setLocallyRequestedUntil(result.requestedUntil);
+      setNow(Date.now());
+      setOpen(true);
+      void utils.archive.entries.invalidate();
+    },
     onError: e => toast.error(e.message || "Unable to send copy request"),
   });
   return (
@@ -23,11 +125,13 @@ function RequestCopyButton({ entryId }: { entryId: number }) {
       <DialogTrigger asChild>
         <button
           type="button"
-          className="archive-request-copy"
-          disabled={request.isPending}
+          className={`archive-request-copy${alreadyRequested ? " is-requested" : ""}`}
+          disabled={request.isPending || alreadyRequested}
+          title={alreadyRequested ? "Copy already requested today" : undefined}
           onClick={() => request.mutate({ entryId })}
         >
-          {request.isPending ? "Sending…" : "Request Copy"}
+          {alreadyRequested ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+          {request.isPending ? "Sending…" : alreadyRequested ? "Requested" : "Request Copy"}
         </button>
       </DialogTrigger>
       <DialogContent className="archive-request-dialog" showCloseButton={false}>
@@ -42,7 +146,7 @@ function RequestCopyButton({ entryId }: { entryId: number }) {
     </Dialog>
   );
 }
-const bootText = `RTSG INFORMATION SYSTEMS\nCENTRAL RESEARCH REPOSITORY\n\nINITIALIZING TERMINAL SESSION...\n\n[ OK ] Establishing secure connection\n[ OK ] Locating remote archive\n[ OK ] Loading repository index\n[ OK ] Authentication interface initialized\n\nNODE: RTSG-ARCHIVE-01\nACCESS LEVEL: RESTRICTED\nSESSION ID: 0xA7C319\n\nAWAITING USER INPUT_`;
+const bootText = `Connecting to the archive…\nLoading research index…\nVerifying access…`;
 function Markdown({ text }: { text: string }) {
   return (
     <Streamdown
@@ -117,14 +221,15 @@ function Boot({ onDone }: { onDone: () => void }) {
     const start = Date.now();
     const timer = window.setInterval(() => {
       const elapsed = Date.now() - start;
-      setCharacters(Math.floor((bootText.length * elapsed) / 2700));
-      if (elapsed >= 2800) onDone();
+      setCharacters(Math.floor((bootText.length * elapsed) / 1100));
+      if (elapsed >= 1200) onDone();
     }, 40);
     return () => clearInterval(timer);
   }, [onDone]);
   return (
     <div className="archive-boot">
-      <p className="archive-eyebrow">RTSG / CONNECTION PROTOCOL</p>
+      <span className="archive-wordmark">RTSG</span>
+      <h1>Sources Archive</h1>
       <pre aria-hidden="true">
         {bootText.slice(0, characters)}
         <span className="archive-cursor">█</span>
@@ -132,7 +237,7 @@ function Boot({ onDone }: { onDone: () => void }) {
       <p role="status" className="sr-only">
         Connecting to the research archive
       </p>
-      <button onClick={onDone}>[ SKIP INITIALIZATION ]</button>
+      <button onClick={onDone}>Skip <ArrowRight size={15} aria-hidden="true" /></button>
     </div>
   );
 }
@@ -165,7 +270,7 @@ function Composer({
     onSuccess: () => {
       utils.archive.entries.invalidate();
       onDone();
-      toast.success("Transmission saved");
+      toast.success("Source saved");
     },
     onError: e => toast.error(e.message),
   });
@@ -249,16 +354,16 @@ function Composer({
       }}
     >
       <div className="archive-row">
-        <h2>Add or edit source</h2>
+        <h2>{initial ? "Edit source" : "Add source"}</h2>
         <button onClick={onDone} disabled={uploading || save.isPending}>
-          [ CLOSE ]
+          <X size={16} aria-hidden="true" /> Close
         </button>
       </div>
       <label className="archive-title-field">Document title
         <input value={title} onChange={e => setTitle(e.target.value)} maxLength={300} placeholder="Source title" />
       </label>
       <textarea
-        aria-label="Archive transmission"
+        aria-label="Source text or notes"
         placeholder="Write a note or paste source text. Markdown supported."
         value={body}
         maxLength={60000}
@@ -278,7 +383,7 @@ function Composer({
         }}
       />
       <details open={!!initial}>
-        <summary>Source metadata</summary>
+        <summary>Source details</summary>
         <div className="archive-metadata">
           <label>
             Author / institution
@@ -329,18 +434,18 @@ function Composer({
       </details>
       {files.map(f => (
         <p key={f.id} className="archive-file">
-          &gt; {f.filename}{" "}
+          <span><FileText size={17} aria-hidden="true" /> {f.filename}</span>
           <button
             disabled={uploading}
             onClick={() => setFiles(files.filter(x => x.id !== f.id))}
           >
-            [ REMOVE ]
+            Remove
           </button>
         </p>
       ))}
       {uploading && (
         <p role="status">
-          UPLOADING: {progress}% <progress value={progress} max={100} />
+          Uploading {progress}% <progress value={progress} max={100} />
         </p>
       )}
       <input
@@ -357,10 +462,10 @@ function Composer({
             disabled={uploading || files.length >= 10}
             onClick={() => input.current?.click()}
           >
-            + Attach file
+            <Plus size={16} aria-hidden="true" /> Attach file
           </button>{" "}
           <button onClick={() => setPreview(!preview)}>
-            [ {preview ? "HIDE PREVIEW" : "MARKDOWN PREVIEW"} ]
+            {preview ? "Hide preview" : "Preview Markdown"}
           </button>
         </div>
         <button
@@ -370,7 +475,7 @@ function Composer({
           }
           onClick={submit}
         >
-          {save.isPending ? "TRANSMITTING…" : "Save source ↵"}
+          {save.isPending ? "Saving…" : "Save source"}
         </button>
       </div>
       {preview && (
@@ -510,17 +615,33 @@ export default function Archive() {
     }
   }, [cleared]);
   useEffect(() => { status.refetch(); }, [user?.id]);
-  const [directoryOpen, setDirectoryOpen] = useState(() => !window.matchMedia("(max-width: 760px)").matches);
+  const [directoryOpen, setDirectoryOpen] = useState(false);
+  const [collapsedCategory, setCollapsedCategory] = useState<string | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [filterReset, setFilterReset] = useState(0);
   const allDirs = directories.data || [];
   const categories = allDirs.filter(d => !d.parentId);
   const selectedDir = allDirs.find(d => d.id === dirId);
   const selectedCategory = selectedDir?.parentId || categoryId;
-  const categoryName = allDirs.find(d => d.id === selectedCategory)?.name;
-  const directoryName = selectedDir
-    ? `/${categoryName || selectedDir.parentId}/${selectedDir.name}`
-    : categoryName
-      ? `/${categoryName}`
-      : "/ALL DIRECTORIES";
+  const categoryName = directoryLabel(allDirs.find(d => d.id === selectedCategory));
+  const directoryName = directoryLabel(selectedDir) || categoryName || "All sources";
+  const filterCount = ["tag", "author", "type", "from", "to", "archived"].filter(key => !!params.get(key)).length;
+  const resultCount = entries.data?.total;
+  const fileTypeLabels: Record<string, string> = {
+    "application/pdf": "PDF", "text/plain": "Text / Markdown", "text/csv": "CSV",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "Word (DOCX)",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "Excel (XLSX)",
+    "image/png": "PNG", "image/jpeg": "JPEG",
+  };
+  const activeFilters = [
+    ["tag", params.get("tag") && `Tag: ${params.get("tag")}`],
+    ["author", params.get("author") && `Author: ${params.get("author")}`],
+    ["type", params.get("type") && (fileTypeLabels[params.get("type")!] || params.get("type"))],
+    ["from", params.get("from") && `From ${params.get("from")}`],
+    ["to", params.get("to") && `Through ${params.get("to")}`],
+    ["archived", params.get("archived") === "1" && "Archived only"],
+  ] as const;
+  const clearFilters = () => { setFilterReset(v => v + 1); change({ tag: null, author: null, type: null, from: null, to: null, archived: null, entry: null }); };
   function authOption(option: string) {
     if (option === "01" || option === "1")
       navigate(
@@ -545,344 +666,227 @@ export default function Archive() {
       ) : (
         <>
           <header className="archive-header">
-            <div>
-              <p className="archive-eyebrow">RTSG INFORMATION SYSTEMS / 01</p>
-              <h1>
-                CENTRAL SOURCES ARCHIVE
-                <span className="archive-cursor" aria-hidden="true">
-                  _
-                </span>
-              </h1>
-              <p className="archive-muted">
-                ARCHIVAL INFORMATION NETWORK · RESEARCH DIRECTORATE
-              </p>
+            <div className="archive-header-brand">
+              <a className="archive-wordmark" href="/" aria-label="RTSG home">RTSG</a>
+              <span className="archive-brand-divider" aria-hidden="true" />
+              <h1>Sources Archive</h1>
             </div>
-            <div className="archive-header-state">
-              <span className="archive-dot" />{" "}
-              {cleared
-                ? "SESSION AUTHORIZED"
-                : "RESTRICTED ACCESS"}
-              <br />
-              <span className="archive-muted">NODE: RTSG-ARCHIVE-01</span>
-            </div>
+            <nav className="archive-header-tools" aria-label="Archive controls">
+              <span className={`archive-session-status${cleared ? " is-authorized" : ""}`}>
+                <span className="archive-dot" aria-hidden="true" />
+                {status.isLoading ? "Connecting…" : cleared ? status.data?.canManage ? "Staff access" : "Authorized" : "Restricted"}
+              </span>
+              {user && <button
+                className="archive-header-action"
+                disabled={portal.isPending}
+                onClick={() => portal.mutate()}
+              >
+                <UserRound size={17} aria-hidden="true" /> <span>Billing</span>
+              </button>}
+              <button
+                className="archive-header-action archive-display-toggle"
+                title="Toggle terminal scanlines"
+                aria-label="Toggle terminal scanlines"
+                aria-pressed={crt}
+                onClick={() => {
+                  localStorage.setItem("archive-crt", crt ? "off" : "on");
+                  setCrt(!crt);
+                }}
+              ><Monitor size={17} aria-hidden="true" /></button>
+              <button
+                className="archive-header-action"
+                onClick={() => {
+                  sessionStorage.removeItem("archive-booted");
+                  navigate("/resources");
+                }}
+              ><LogOut size={17} aria-hidden="true" /> <span>Exit archive</span></button>
+            </nav>
           </header>
-          <nav className="archive-commands" aria-label="Archive controls">
-            <button
-              onClick={() =>
-                change({
-                  directory: null,
-                  category: null,
-                  entry: null,
-                  q: null,
-                  tag: null,
-                  author: null,
-                  type: null,
-                  from: null,
-                  to: null,
-                  archived: null,
-                })
-              }
-            >
-              [ DIRECTORY ]
-            </button>
-            <button
-              disabled={!user || portal.isPending}
-              onClick={() => portal.mutate()}
-            >
-              [ ACCOUNT / BILLING ]
-            </button>
-            <a href="/">[ RTSG HOME ]</a>
-            <button
-              onClick={() => {
-                sessionStorage.removeItem("archive-booted");
-                navigate("/resources");
-              }}
-            >
-              [ DISCONNECT ]
-            </button>
-            <button
-              onClick={() => {
-                localStorage.setItem("archive-crt", crt ? "off" : "on");
-                setCrt(!crt);
-              }}
-            >
-              [ CRT {crt ? "ON" : "OFF"} ]
-            </button>
-          </nav>
           <main id="archive-main">
             {status.isLoading ? (
               <p className="archive-notice" role="status">
-                VERIFYING SESSION…
+                Verifying access…
               </p>
             ) : status.error ? (
               <div className="archive-notice" role="alert">
-                ARCHIVE UNAVAILABLE: {status.error.message}{" "}
-                <button onClick={() => status.refetch()}>[ RETRY ]</button>
+                Archive unavailable: {status.error.message}{" "}
+                <button onClick={() => status.refetch()}>Retry</button>
               </div>
             ) : !cleared ? (
               <div className="archive-gate">
-                <div className="archive-gate-index" aria-hidden="true">
-                  RESTRICTED
-                  <br />
-                  REPOSITORY
-                  <br />
-                  <span>01 / ACCESS CONTROL</span>
-                </div>
-                <section>
-                  <p className="archive-eyebrow">AUTHENTICATION TERMINAL</p>
-                  <h2>
-                    VALID ARCHIVE
-                    <br />
-                    CLEARANCE REQUIRED
-                  </h2>
-                  <p className="archive-warning">
-                    ACCESS DENIED —{" "}
-                    {user
-                      ? `ACCOUNT: ${user.name || user.id}`
-                      : "NO AUTHENTICATED ACCOUNT"}
-                  </p>
+                <section className="archive-gate-intro">
+                  <LockKeyhole size={36} strokeWidth={1.4} aria-hidden="true" />
+                  <h2>Access the research archive.</h2>
                   <p className="archive-muted">
-                    A registered RTSG account is required. Choose an
-                    authorization method to continue.
+                    Sign in to your RTSG account and subscribe or use an authorization code to browse the collection.
                   </p>
+                </section>
+                <section className="archive-gate-controls" aria-label="Archive access options">
+                  <h3>{user ? "Choose an access method" : "Get access"}</h3>
+                  {user && <p className="archive-muted">Signed in as {user.name || user.email || `account #${user.id}`}</p>}
                   <div className="archive-options">
                     {!user && (
                       <>
-                        <button onClick={() => authOption("01")}>
-                          [01] AUTHENTICATE EXISTING ACCOUNT
-                        </button>
-                        <button onClick={() => authOption("02")}>
-                          [02] REGISTER NEW ACCOUNT
-                        </button>
+                        <button className="archive-primary-command" onClick={() => authOption("01")}>Sign in <ArrowRight size={17} aria-hidden="true" /></button>
+                        <button onClick={() => authOption("02")}>Create an account <ArrowRight size={17} aria-hidden="true" /></button>
                       </>
                     )}
-                    <button
-                      disabled={checkout.isPending}
-                      onClick={() => authOption("03")}
-                    >
-                      [03] OBTAIN ARCHIVE CLEARANCE <span>$5 USD / MONTH</span>
+                    <button disabled={checkout.isPending} onClick={() => authOption("03")}>
+                      <span>{checkout.isPending ? "Opening checkout…" : "Subscribe to the archive"}<small>USD $5 per month · cancel anytime</small></span>
+                      <ArrowRight size={17} aria-hidden="true" />
                     </button>
                     {status.data?.codeEnabled && (
-                      <button onClick={() => authOption("04")}>
-                        [04] ENTER OVERRIDE CODE
+                      <button onClick={() => setShowCode(v => !v)} aria-expanded={showCode}>
+                        Use an access code <ChevronDown size={17} aria-hidden="true" />
                       </button>
                     )}
-                    <button onClick={() => authOption("05")}>
-                      [05] TERMINATE CONNECTION
-                    </button>
                   </div>
-                  <p className="archive-small archive-muted">
-                    Recurring monthly subscription. Unlimited read-only archive
-                    access while paid. Cancel through Account / Billing.
-                  </p>
-                  {!status.data?.codeEnabled && (
-                    <p className="archive-warning">
-                      MANUAL CODE ACCESS: DISABLED BY ADMINISTRATOR
-                    </p>
-                  )}
                   {params.get("payment") === "processing" && (
-                    <p role="status">
-                      PAYMENT CONFIRMATION PENDING. Access updates after Stripe
-                      verification.{" "}
-                      <button onClick={() => status.refetch()}>
-                        [ CHECK CLEARANCE ]
-                      </button>
+                    <p role="status" className="archive-notice-inline">
+                      Payment confirmation pending. Access updates after verification.{" "}
+                      <button onClick={() => status.refetch()}>Check access</button>
                     </p>
                   )}
-                  {showCode &&
-                    status.data?.codeEnabled &&
-                    (user ? (
-                      <form
-                        className="archive-code-form"
-                        onSubmit={e => {
-                          e.preventDefault();
-                          redeem.mutate({ code });
-                        }}
-                      >
-                        <label>
-                          ENTER OVERRIDE CODE
-                          <input
-                            type="password"
-                            autoComplete="off"
-                            value={code}
-                            onChange={e => setCode(e.target.value)}
-                            required
-                            maxLength={256}
-                          />
+                  {showCode && status.data?.codeEnabled && (
+                    user ? (
+                      <form className="archive-code-form" onSubmit={e => { e.preventDefault(); redeem.mutate({ code }); }}>
+                        <label>Access code
+                          <input type="password" autoComplete="off" value={code} onChange={e => setCode(e.target.value)} required maxLength={256} />
                         </label>
-                        <button disabled={redeem.isPending}>
-                          [{" "}
-                          {redeem.isPending
-                            ? "VERIFYING…"
-                            : "VERIFY CREDENTIALS"}{" "}
-                          ]
+                        <button className="archive-primary-command" disabled={redeem.isPending}>
+                          {redeem.isPending ? "Verifying…" : "Authorize access"}
                         </button>
                       </form>
                     ) : (
-                      <p>
-                        Authenticate your RTSG account before entering a code.{" "}
-                        <button onClick={() => authOption("01")}>
-                          [ LOG IN ]
-                        </button>
-                      </p>
-                    ))}
-                  <form
-                    className="archive-command-input"
-                    onSubmit={e => {
-                      e.preventDefault();
-                      authOption(command);
-                    }}
-                  >
-                    <label>
-                      SELECT OPTION:{" "}
-                      <input
-                        value={command}
-                        onChange={e => setCommand(e.target.value)}
-                        inputMode="numeric"
-                        maxLength={2}
-                        aria-label="Terminal option number"
-                      />
-                    </label>
-                    <button>[ ENTER ]</button>
-                  </form>
+                      <p className="archive-notice-inline">Sign in before using your access code. <button onClick={() => authOption("01")}>Sign in</button></p>
+                    )
+                  )}
+                  <details className="archive-terminal-options">
+                    <summary>Terminal shortcuts</summary>
+                    <form className="archive-command-input" onSubmit={e => { e.preventDefault(); authOption(command); }}>
+                      <p className="archive-muted">1: Sign in · 2: Register · 3: Subscribe{status.data?.codeEnabled ? " · 4: Access code" : ""} · 5: Exit</p>
+                      <label>Option <input value={command} onChange={e => setCommand(e.target.value)} inputMode="numeric" maxLength={2} aria-label="Terminal option number" /></label>
+                      <button>Enter</button>
+                    </form>
+                  </details>
                 </section>
               </div>
             ) : (
               <>
-                <form
-                  className="archive-query"
-                  role="search"
-                  onSubmit={e => {
-                    e.preventDefault();
-                    change({
-                      q: query || null,
-                      entry: null,
-                      sort: query ? "relevance" : "newest",
-                    });
-                  }}
-                >
-                  <label htmlFor="archive-query">Search archive</label>
-                  <input
-                    id="archive-query"
-                    ref={searchRef}
-                    value={query}
-                    onChange={e => setQuery(e.target.value)}
-                    placeholder='Keywords or "exact phrase"…'
-                    maxLength={300}
-                  />
-                  <kbd>⌘ / CTRL K</kbd>
-                  <button>Search</button>
-                </form>
-                <nav
-                  className="archive-categories"
-                  aria-label="Archive categories"
-                >
-                  <button
-                    aria-current={!selectedCategory ? "page" : undefined}
-                    onClick={() =>
-                      change({ category: null, directory: null, entry: null })
-                    }
-                  >
-                    00 / ALL
-                  </button>
-                  {categories.map((c, i) => (
-                    <button
-                      key={c.id}
-                      aria-current={
-                        selectedCategory === c.id ? "page" : undefined
-                      }
-                      onClick={() =>
-                        change({ category: c.id, directory: null, entry: null })
-                      }
-                    >
-                      {String(i + 1).padStart(2, "0")} / {c.name.toUpperCase()}
-                      {c.archived ? " [ARCHIVED]" : ""}
-                    </button>
-                  ))}
-                </nav>
-                {directories.error && (
-                  <p role="alert" className="archive-notice">
-                    DIRECTORY ERROR: {directories.error.message}{" "}
-                    <button onClick={() => directories.refetch()}>
-                      [ RETRY ]
-                    </button>
-                  </p>
-                )}
                 <div className="archive-workspace">
                   <aside className="archive-sidebar">
-                    <details open={directoryOpen} onToggle={e => setDirectoryOpen(e.currentTarget.open)}>
-                      <summary>Browse directories</summary>
-                      <p className="archive-small archive-muted">
-                        {categoryName || "ALL REPOSITORIES"}
-                      </p>
-                      <nav aria-label="Archive subcategories">
-                        {allDirs
-                          .filter(
-                            d =>
-                              d.parentId &&
-                              (!selectedCategory ||
-                                d.parentId === selectedCategory)
-                          )
-                          .map(d => (
-                            <button
-                              key={d.id}
-                              aria-current={dirId === d.id ? "page" : undefined}
-                              onClick={() => {
-                                change({
-                                  directory: d.id,
-                                  category: d.parentId,
-                                  entry: null,
-                                });
-                                if (window.matchMedia("(max-width: 760px)").matches) setDirectoryOpen(false);
-                              }}
-                            >
-                              &gt; {d.name}
-                              {d.archived ? " [A]" : ""}
-                            </button>
-                          ))}
-                      </nav>
-                    </details>
+                    <button className="archive-directory-toggle" aria-expanded={directoryOpen} aria-controls="archive-directory-panel" onClick={() => setDirectoryOpen(v => !v)}>
+                      <Folder size={18} aria-hidden="true" />
+                      <span>Browse directories<small>{directoryName}</small></span>
+                      <ChevronDown size={18} className={directoryOpen ? "is-expanded" : ""} aria-hidden="true" />
+                    </button>
+                    <div className="archive-directory-panel" id="archive-directory-panel" data-open={directoryOpen}>
+                      <h2>Browse</h2>
+                      {directories.error ? (
+                        <p className="archive-sidebar-error" role="alert">Couldn't load directories. <button onClick={() => directories.refetch()}>Retry</button></p>
+                      ) : (
+                        <nav aria-label="Archive directories">
+                          <button className="archive-nav-all" aria-current={!selectedCategory && !entryId ? "page" : undefined} onClick={() => {
+                            change({ category: null, directory: null, entry: null });
+                            setCollapsedCategory(null);
+                            setDirectoryOpen(false);
+                            window.scrollTo(0, 0);
+                          }}>
+                            <LayoutGrid size={17} aria-hidden="true" /><span>All sources</span>
+                          </button>
+                          {categories.map(c => {
+                            const active = selectedCategory === c.id;
+                            const children = allDirs.filter(d => d.parentId === c.id);
+                            const expanded = active && collapsedCategory !== c.id;
+                            return (
+                              <div className="archive-nav-group" key={c.id}>
+                                <button className={`archive-category-button${active ? " is-selected" : ""}`} aria-current={active && !selectedDir ? "page" : undefined} aria-expanded={children.length ? expanded : undefined} onClick={() => {
+                                  if (active && !selectedDir && !entryId && children.length) {
+                                    setCollapsedCategory(expanded ? c.id : null);
+                                    return;
+                                  }
+                                  setCollapsedCategory(null);
+                                  change({ category: c.id, directory: null, entry: null });
+                                  window.scrollTo(0, 0);
+                                  if (!children.length) setDirectoryOpen(false);
+                                }}>
+                                  {expanded ? <FolderOpen size={17} aria-hidden="true" /> : <Folder size={17} aria-hidden="true" />}
+                                  <span>{directoryLabel(c)}{c.archived && <small>Archived</small>}</span>
+                                  {!!children.length && <ChevronRight size={14} className={expanded ? "is-expanded" : ""} aria-hidden="true" />}
+                                </button>
+                                {expanded && !!children.length && (
+                                  <div className="archive-nav-children">
+                                    {children.map(d => (
+                                      <button key={d.id} aria-current={dirId === d.id ? "page" : undefined} onClick={() => {
+                                        change({ directory: d.id, category: c.id, entry: null });
+                                        setDirectoryOpen(false);
+                                        window.scrollTo(0, 0);
+                                      }}><span>{directoryLabel(d)}{d.archived && <small>Archived</small>}</span></button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </nav>
+                      )}
+                    </div>
                   </aside>
                   <section className="archive-feed">
                     <div className="archive-feed-heading">
                       <div>
-                        <p className="archive-eyebrow">
-                          Research collection
-                        </p>
-                        <h2>
-                          {entryId
-                            ? `ENTRY #${String(entryId).padStart(6, "0")}`
-                            : directoryName}
-                        </h2>
-                        <p className="archive-small archive-muted">
-                          {entries.data?.total ?? "—"} ENTRIES ·{" "}
-                          {params.get("q")
-                            ? `QUERY: ${params.get("q")}`
-                            : "PERSISTENT RESEARCH RECORD"}
-                        </p>
+                        {selectedDir && categoryName && !entryId && <p className="archive-breadcrumb">{categoryName} <ChevronRight size={13} aria-hidden="true" /></p>}
+                        <h2>{entryId ? `Source #${entryId}` : directoryName}</h2>
+                        {entryId && <button className="archive-back-link" onClick={() => change({ entry: null, archived: null })}><ArrowLeft size={15} aria-hidden="true" /> Browse sources</button>}
                       </div>
-                      {status.data?.canManage &&
-                        dirId &&
-                        !selectedDir?.archived && (
-                          <button
-                            className="archive-primary-command"
-                            onClick={() => {
-                              setEditing(undefined);
-                              setCompose(!compose);
-                            }}
-                          >
-                            + Add source
-                          </button>
-                        )}
+                      {status.data?.canManage && selectedDir?.parentId && !selectedDir.archived && !entryId && (
+                        <button className="archive-primary-command" onClick={() => { setEditing(undefined); setCompose(!compose); }}>
+                          <Plus size={17} aria-hidden="true" /> Add source
+                        </button>
+                      )}
                     </div>
-                    <details className="archive-filters">
-                      <summary>Search filters & sorting</summary>
-                      <form className="archive-metadata" key={search}
+                    <form className="archive-search" role="search" onSubmit={e => {
+                      e.preventDefault();
+                      change({ q: query.trim() || null, sort: query.trim() ? "relevance" : "newest", entry: null });
+                    }}>
+                      <Search size={20} aria-hidden="true" />
+                      <input ref={searchRef} aria-label="Search sources" value={query} onChange={e => setQuery(e.target.value)} placeholder={directoryName === "All sources" ? 'Search all sources…' : `Search ${directoryName}…`} maxLength={300} />
+                      {query && <button type="button" className="archive-search-clear" aria-label="Clear search" onClick={() => { setQuery(""); if (params.get("q")) change({ q: null, entry: null, sort: "newest" }); searchRef.current?.focus(); }}><X size={17} aria-hidden="true" /></button>}
+                      <kbd>Ctrl / ⌘ K</kbd>
+                      <button className="archive-primary-command" type="submit">Search</button>
+                    </form>
+                    <div className="archive-result-toolbar">
+                      <p className="archive-results-count" role="status">
+                        {entries.isLoading ? "Finding sources…" : resultCount != null ? `${resultCount.toLocaleString()} ${resultCount === 1 ? "source" : "sources"}` : "Sources"}
+                        {params.get("q") && <span> · Matching “{params.get("q")}”</span>}
+                      </p>
+                      <div className="archive-toolbar-controls">
+                        <button className="archive-filter-toggle" aria-expanded={filtersOpen} aria-controls="archive-filters" onClick={() => setFiltersOpen(v => !v)}>
+                          <SlidersHorizontal size={16} aria-hidden="true" /> Filters {filterCount > 0 && <span className="archive-filter-count">{filterCount}</span>}
+                        </button>
+                        <select aria-label="Sort sources" value={sort} onChange={e => change({ sort: e.target.value, entry: null })}>
+                          <option value="newest">Newest first</option>
+                          <option value="oldest">Oldest first</option>
+                          {params.get("q") && <option value="relevance">Relevance</option>}
+                        </select>
+                      </div>
+                    </div>
+                    {filterCount > 0 && !filtersOpen && (
+                      <div className="archive-active-filters" aria-label="Active filters">
+                        {activeFilters.map(([key, label]) => label && (
+                          <button key={key} className="archive-filter-chip" title={`Remove ${label} filter`} onClick={() => change({ [key]: null, entry: null })}>{label}<X size={13} aria-hidden="true" /></button>
+                        ))}
+                        <button className="archive-clear-filters" onClick={clearFilters}>Clear all</button>
+                      </div>
+                    )}
+                    <div id="archive-filters" className="archive-filters" hidden={!filtersOpen}>
+                      <form className="archive-metadata" key={`${search}-${filterReset}`}
                         onSubmit={e => {
                           e.preventDefault();
                           const data = new FormData(e.currentTarget);
                           const value = (key: string) => String(data.get(key) || "").trim() || null;
-                          change({ tag: value("tag"), author: value("author"), type: value("type"), sort: value("sort"), from: value("from"), to: value("to"), archived: value("archived"), entry: null });
+                          change({ tag: value("tag"), author: value("author"), type: value("type"), from: value("from"), to: value("to"), archived: value("archived"), entry: null });
+                          setFiltersOpen(false);
                         }}>
                         <label>
                           Tags
@@ -918,16 +922,6 @@ export default function Archive() {
                           </select>
                         </label>
                         <label>
-                          Order
-                          <select
-                            name="sort" defaultValue={sort}
-                          >
-                            <option value="newest">Newest first</option>
-                            <option value="oldest">Oldest first</option>
-                            <option value="relevance">Relevance</option>
-                          </select>
-                        </label>
-                        <label>
                           Added from
                           <input
                             type="date"
@@ -942,20 +936,20 @@ export default function Archive() {
                           />
                         </label>
                         {status.data?.canManage && (
-                          <label>
+                          <label className="archive-checkbox">
                             <input
                               type="checkbox"
                               name="archived" value="1" defaultChecked={params.get("archived") === "1"}
                             />{" "}
-                            Show archived entries
+                            Archived entries only
                           </label>
                         )}
                         <div className="archive-wide archive-row archive-wrap">
-                          <button type="button" onClick={() => change({tag:null,author:null,type:null,sort:null,from:null,to:null,archived:null})}>Clear filters</button>
+                          <button type="button" onClick={clearFilters}>Clear filters</button>
                           <button className="archive-primary-command" type="submit">Apply filters</button>
                         </div>
                       </form>
-                    </details>
+                    </div>
                     {(compose || editing) && status.data?.canManage && (
                       <Composer
                         key={editing?.id || `new-${dirId}`}
@@ -969,13 +963,13 @@ export default function Archive() {
                     )}
                     {entries.isLoading ? (
                       <p className="archive-notice" role="status">
-                        QUERYING REPOSITORY…
+                        Loading sources…
                       </p>
                     ) : entries.error ? (
                       <p role="alert" className="archive-notice">
-                        QUERY FAILED: {entries.error.message}{" "}
+                        Couldn’t load sources: {entries.error.message}{" "}
                         <button onClick={() => entries.refetch()}>
-                          [ RETRY ]
+                          Retry
                         </button>
                       </p>
                     ) : entries.data?.items.length === 0 ? (
@@ -988,271 +982,112 @@ export default function Archive() {
                         </p>
                       </div>
                     ) : (
-                      entries.data?.items.map(entry => (
-                        <article
-                          className="archive-entry"
-                          key={entry.id}
-                          id={`entry-${entry.id}`}
-                        >
-                          <div className="archive-row archive-small">
-                            <a href={`/archive?entry=${entry.id}`}>
-                              ENTRY #{String(entry.id).padStart(6, "0")}
-                            </a>
-                            <span className="archive-warning">
-                              {entry.pinned ? "PINNED " : ""}
-                              {entry.archived ? "ARCHIVED" : ""}
-                            </span>
-                          </div>
-                          <p className="archive-small archive-muted">
-                            TRANSMITTED:{" "}
-                            {new Date(entry.createdAt)
-                              .toISOString()
-                              .slice(0, 16)
-                              .replace("T", " ")}{" "}
-                            UTC
-                            <br />
-                            OPERATOR: {entry.operator || `#${entry.authorId}`} ·
-                            /
-                            {allDirs.find(d => d.id === entry.directoryId)
-                              ?.name || entry.directoryId}
-                          </p>
-                          {entry.title && (
-                            <h3>
-                              <Highlight
-                                text={entry.title}
-                                query={params.get("q") || ""}
-                              />
-                            </h3>
-                          )}
-                          {entry.description && (
-                            <p>
-                              <Highlight
-                                text={entry.description}
-                                query={params.get("q") || ""}
-                              />
-                            </p>
-                          )}
-                          <div className="archive-markdown">
-                            <Markdown text={entry.body} />
-                          </div>
-                          {(entry.sourceAuthor ||
-                            entry.publicationDate ||
-                            entry.language) && (
-                            <p className="archive-small archive-muted">
-                              SOURCE: {entry.sourceAuthor}{" "}
-                              {entry.publicationDate}{" "}
-                              {entry.language && `· ${entry.language}`}
-                            </p>
-                          )}
-                          {entry.sourceUrl && (
-                            <p className="archive-source">
-                              <a
-                                href={entry.sourceUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                              >
-                                SOURCE URL: {entry.sourceUrl}
-                              </a>
-                            </p>
-                          )}
-                          {entry.tags.length > 0 && (
-                            <p className="archive-small">
-                              TAGS:{" "}
-                              {entry.tags.map(tag => (
-                                <button
-                                  key={tag}
-                                  onClick={() => change({ tag, entry: null })}
-                                >
-                                  [{tag}]{" "}
-                                </button>
-                              ))}
-                            </p>
-                          )}
-                          {!!entry.attachments.length && (
-                            <div className="archive-attachments">
-                              <p className="archive-small archive-muted">
-                                ATTACHMENTS / {entry.attachments.length}
-                              </p>
-                              {entry.attachments.map(file => (
-                                <div className="archive-file" key={file.id}>
-                                  <span>
-                                    &gt; {file.filename}{" "}
-                                    <small>
-                                      {(file.bytes / 1024 / 1024).toFixed(2)} MB
-                                      ·{" "}
-                                      {file.indexStatus === "indexed"
-                                        ? "Text indexed"
-                                        : file.indexStatus === "indexed-ocr"
-                                          ? "OCR indexed"
-                                          : file.indexStatus === "indexed-ocr-partial"
-                                            ? "OCR indexed (partial)"
-                                            : file.indexStatus === "queued"
-                                              ? "Index pending"
-                                              : "Full text not indexed"}
-                                    </small>
-                                  </span>
-                                  <span>
-                                    {[
-                                      "application/pdf",
-                                      "image/png",
-                                      "image/jpeg",
-                                      "image/webp",
-                                    ].includes(file.mime) && (
-                                      <a
-                                        href={`/api/archive/files/${file.id}?preview=1`}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                      >
-                                        Preview{" "}
-                                      </a>
-                                    )}
-                                    <a href={`/api/archive/files/${file.id}`}>
-                                      Download
-                                    </a>
-                                  </span>
-                                </div>
-                              ))}
+                      entries.data?.items.map(entry => {
+                        const entryDirectory = directoryLabel(allDirs.find(d => d.id === entry.directoryId), entry.directoryId);
+                        const reference = `/archive?entry=${entry.id}${entry.archived ? "&archived=1" : ""}`;
+                        const bibliographic = [entry.sourceAuthor, entry.publicationDate, entry.language].filter(Boolean);
+                        return (
+                          <article className="archive-entry" key={entry.id} id={`entry-${entry.id}`}>
+                            <div className="archive-entry-meta">
+                              <div className="archive-meta-items">
+                                <time dateTime={new Date(entry.createdAt).toISOString()} title={new Date(entry.createdAt).toISOString()}>{sourceDate(entry.createdAt)}</time>
+                                {(!dirId || dirId !== entry.directoryId) && <span className="archive-meta-directory"><Folder size={13} aria-hidden="true" />{entryDirectory}</span>}
+                                {entry.pinned && <span className="archive-entry-status"><Pin size={13} aria-hidden="true" />Pinned</span>}
+                                {entry.archived && <span className="archive-entry-status is-archived"><ArchiveIcon size={13} aria-hidden="true" />Archived</span>}
+                              </div>
+                              <a className="archive-reference" href={reference} title="Permanent source reference">#{entry.id}</a>
                             </div>
-                          )}
-                          <div className="archive-entry-actions">
-                            <RequestCopyButton key={user?.id} entryId={entry.id} />
-                            <button
-                              onClick={() => {
-                                navigator.clipboard
-                                  .writeText(
-                                    `${window.location.origin}/archive?entry=${entry.id}`
-                                  )
-                                  .then(
-                                    () => toast.success("Reference copied"),
-                                    () =>
-                                      toast.error("Unable to copy reference")
-                                  );
-                              }}
-                            >
-                              [ COPY REFERENCE ]
-                            </button>
-                            {status.data?.canManage && (
-                              <>
-                                <button
-                                  onClick={() => {
+                            {entry.title && <h3>{entryId ? <Highlight text={entry.title} query={params.get("q") || ""} /> : <a href={reference}><Highlight text={entry.title} query={params.get("q") || ""} /></a>}</h3>}
+                            {bibliographic.length > 0 && <p className="archive-bibliographic">{bibliographic.join(" · ")}</p>}
+                            {entry.description && <p className="archive-description"><Highlight text={entry.description} query={params.get("q") || ""} /></p>}
+                            <EntryBody body={entry.body} full={!!entryId} />
+                            {entry.sourceUrl && /^https?:\/\//i.test(entry.sourceUrl) && (
+                              <p className="archive-source">
+                                <a href={entry.sourceUrl} title={entry.sourceUrl} target="_blank" rel="noopener noreferrer">
+                                  <ExternalLink size={15} aria-hidden="true" /> Original source <span>{sourceHost(entry.sourceUrl)}</span>
+                                </a>
+                              </p>
+                            )}
+                            {entry.tags.length > 0 && (
+                              <div className="archive-tags" aria-label="Source tags">
+                                {entry.tags.map(tag => <button key={tag} onClick={() => change({ tag, entry: null })}>{tag}</button>)}
+                              </div>
+                            )}
+                            {!!entry.attachments.length && (
+                              <div className="archive-attachments" aria-label="Attachments">
+                                {entry.attachments.map(file => (
+                                  <div className="archive-file" key={file.id}>
+                                    <FileText size={20} aria-hidden="true" />
+                                    <span className="archive-file-info">
+                                      <strong>{file.filename}</strong>
+                                      <small>
+                                        {file.bytes < 1024 * 1024 ? `${Math.max(1, Math.round(file.bytes / 1024))} KB` : `${(file.bytes / 1024 / 1024).toFixed(2)} MB`} ·{" "}
+                                        {file.indexStatus === "indexed" ? "Text indexed"
+                                          : file.indexStatus === "indexed-ocr" ? "OCR indexed"
+                                          : file.indexStatus === "indexed-ocr-partial" ? "OCR indexed (partial)"
+                                          : file.indexStatus === "queued" ? "Index pending" : "Full text not indexed"}
+                                      </small>
+                                    </span>
+                                    <div className="archive-file-actions">
+                                      {["application/pdf", "image/png", "image/jpeg", "image/webp"].includes(file.mime) && (
+                                        <a href={`/api/archive/files/${file.id}?preview=1`} target="_blank" rel="noopener noreferrer">Preview</a>
+                                      )}
+                                      <a href={`/api/archive/files/${file.id}`}><Download size={15} aria-hidden="true" /> Download</a>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                            <div className="archive-entry-actions">
+                              <RequestCopyButton key={user?.id} entryId={entry.id} requestedUntil={entry.copyRequestedUntil} />
+                              <button onClick={() => {
+                                navigator.clipboard.writeText(window.location.origin + reference)
+                                  .then(() => toast.success("Reference copied"), () => toast.error("Unable to copy reference"));
+                              }}><Link2 size={16} aria-hidden="true" /> Copy link</button>
+                              {status.data?.canManage && (
+                                <div className="archive-staff-actions">
+                                  <button onClick={() => {
                                     setEditing(entry);
                                     setCompose(false);
-                                    window.scrollTo({
-                                      top: 0,
-                                      behavior: "instant",
-                                    });
-                                  }}
-                                >
-                                  [ EDIT ]
-                                </button>
-                                <button
-                                  disabled={moderate.isPending}
-                                  onClick={() =>
-                                    moderate.mutate({
-                                      id: entry.id,
-                                      pinned: !entry.pinned,
-                                    })
-                                  }
-                                >
-                                  [ {entry.pinned ? "UNPIN" : "PIN"} ]
-                                </button>
-                                <button
-                                  disabled={moderate.isPending}
-                                  onClick={() => {
-                                    if (
-                                      confirm(
-                                        `${entry.archived ? "Restore" : "Archive"} entry #${entry.id}?`
-                                      )
-                                    )
-                                      moderate.mutate({
-                                        id: entry.id,
-                                        archived: !entry.archived,
-                                      });
-                                  }}
-                                >
-                                  [ {entry.archived ? "RESTORE" : "ARCHIVE"} ]
-                                </button>
-                                <select
-                                  aria-label={`Move entry ${entry.id}`}
-                                  value=""
-                                  disabled={moderate.isPending}
-                                  onChange={e => {
-                                    if (
-                                      e.target.value &&
-                                      confirm(
-                                        "Move this entry to the selected directory?"
-                                      )
-                                    )
-                                      moderate.mutate({
-                                        id: entry.id,
-                                        directoryId: e.target.value,
-                                      });
-                                  }}
-                                >
-                                  <option value="">MOVE TO…</option>
-                                  {allDirs
-                                    .filter(
-                                      d =>
-                                        d.parentId &&
-                                        !d.archived &&
-                                        d.id !== entry.directoryId
-                                    )
-                                    .map(d => (
-                                      <option key={d.id} value={d.id}>
-                                        {d.name}
-                                      </option>
-                                    ))}
-                                </select>
-                              </>
-                            )}
-                          </div>
-                        </article>
-                      ))
+                                    window.scrollTo({ top: 0, behavior: "instant" });
+                                  }}><Pencil size={15} aria-hidden="true" /> Edit</button>
+                                  <button disabled={moderate.isPending} onClick={() => moderate.mutate({ id: entry.id, pinned: !entry.pinned })}><Pin size={15} aria-hidden="true" /> {entry.pinned ? "Unpin" : "Pin"}</button>
+                                  <button disabled={moderate.isPending} onClick={() => {
+                                    if (confirm(`${entry.archived ? "Restore" : "Archive"} entry #${entry.id}?`)) moderate.mutate({ id: entry.id, archived: !entry.archived });
+                                  }}><ArchiveIcon size={15} aria-hidden="true" /> {entry.archived ? "Restore" : "Archive"}</button>
+                                  <select aria-label={`Move entry ${entry.id}`} value="" disabled={moderate.isPending} onChange={e => {
+                                    if (e.target.value && confirm("Move this entry to the selected directory?")) moderate.mutate({ id: entry.id, directoryId: e.target.value });
+                                  }}>
+                                    <option value="">Move to…</option>
+                                    {allDirs.filter(d => d.parentId && !d.archived && d.id !== entry.directoryId).map(d => <option key={d.id} value={d.id}>{directoryLabel(d)}</option>)}
+                                  </select>
+                                </div>
+                              )}
+                            </div>
+                            <details className="archive-entry-details">
+                              <summary>Record details</summary>
+                              <dl>
+                                <div><dt>Added by</dt><dd>{entry.operator || `Account #${entry.authorId}`}</dd></div>
+                                <div><dt>Added at (UTC)</dt><dd>{new Date(entry.createdAt).toISOString().slice(0, 16).replace("T", " ")}</dd></div>
+                                <div><dt>Directory</dt><dd>{entryDirectory}</dd></div>
+                              </dl>
+                            </details>
+                          </article>
+                        );
+                      })
                     )}
-                    <nav
-                      className="archive-pagination"
-                      aria-label="Archive pagination"
-                    >
-                      <button
-                        disabled={!page}
-                        onClick={() => change({ page: String(page - 1) })}
-                      >
-                        [ ← PREVIOUS ]
-                      </button>
-                      <span>
-                        PAGE {page + 1} /{" "}
-                        {Math.max(
-                          1,
-                          Math.ceil((entries.data?.total || 0) / 30)
-                        )}
-                      </span>
-                      <button
-                        disabled={(page + 1) * 30 >= (entries.data?.total || 0)}
-                        onClick={() => change({ page: String(page + 1) })}
-                      >
-                        [ NEXT → ]
-                      </button>
-                    </nav>
+                    {(page > 0 || (resultCount || 0) > 30) && (
+                      <nav className="archive-pagination" aria-label="Archive pagination">
+                        <button disabled={!page} onClick={() => { change({ page: String(page - 1) }); window.scrollTo(0, 0); }}><ArrowLeft size={16} aria-hidden="true" /> Previous</button>
+                        <span>Page {page + 1} of {Math.max(1, Math.ceil((resultCount || 0) / 30))}</span>
+                        <button disabled={(page + 1) * 30 >= (resultCount || 0)} onClick={() => { change({ page: String(page + 1) }); window.scrollTo(0, 0); }}>Next <ArrowRight size={16} aria-hidden="true" /></button>
+                      </nav>
+                    )}
                   </section>
                 </div>
               </>
             )}
           </main>
-          <footer className="archive-status">
-            <span>SYSTEM: {status.error ? "UNAVAILABLE" : "ONLINE"}</span>
-            <span>
-              CLEARANCE:{" "}
-              {status.data?.canManage
-                ? user?.role.toUpperCase()
-                : cleared
-                  ? "RESEARCHER"
-                  : "NONE"}
-            </span>
-            <span>
-              {cleared ? directoryName : "AWAITING AUTHORIZATION"}
-            </span>
-            <span>RTSG / ARCHIVE-01</span>
-          </footer>
         </>
       )}
     </div>

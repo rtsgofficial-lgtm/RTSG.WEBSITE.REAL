@@ -36,4 +36,4 @@ Google's guides: [news sitemaps](https://developers.google.com/search/docs/crawl
 
 `pnpm check`, `pnpm exec vitest run server/newsSeo.test.ts server/codexPublisher.test.ts`, and `pnpm build`. The tests use fixtures and do not write to a production database.
 
-**December 28 archive migration update:** Production migration 0014 has now been applied and recorded, with a verified full logical backup. Migration 0015 remains replay-safe and unrecorded; apply it and 0016 via the normal migration runner before deploying the pending news discussion changes.
+**December 28 archive migration update:** Production migration 0014 has now been applied and recorded, with a verified full logical backup. At that time migration 0015 remained replay-safe and unrecorded. Production migrations 0015, 0016 and 0017 have since been applied and recorded in order, after a full logical database backup; they need not be rerun.

@@ -3,6 +3,7 @@ import {
   asc,
   desc,
   eq,
+  gte,
   getTableColumns,
   inArray,
   isNotNull,
@@ -25,6 +26,7 @@ import {
   archiveDirectories,
   archiveEntries,
   archiveGrants,
+  archiveRateLimits,
   users,
 } from "../../drizzle/schema";
 import {
@@ -47,6 +49,17 @@ const id = z.number().int().positive();
 const directoryId = z.string().min(1).max(80);
 // The same directory visibility rule is enforced for entry retrieval and requests.
 const activeDirectory = sql`EXISTS (SELECT 1 FROM archive_directories d JOIN archive_directories p ON p.id=d.parentId WHERE d.id=${archiveEntries.directoryId} AND d.archived=false AND p.archived=false)`;
+// Internal limits only. Calendar days are UTC, independent of the reader's device clock.
+const COPY_REQUESTS_PER_DAY = 30;
+const copyRequestAccountKey = (userId: number) => `copy-request:account:${userId}`;
+const copyRequestEntryKey = (userId: number, entryId: number) => `copy-request:entry:${userId}:${entryId}`;
+function copyRequestDay(now = new Date()) {
+  const start = new Date(now);
+  start.setUTCHours(0, 0, 0, 0);
+  const end = new Date(start);
+  end.setUTCDate(end.getUTCDate() + 1);
+  return { start, end };
+}
 const entryFields = z.object({
   directoryId,
   title: z.string().max(300).default(""),
@@ -338,30 +351,73 @@ export function createArchiveRouter(
       .input(z.object({ entryId: id }))
       .mutation(async ({ ctx, input }) => {
         const db = await database();
-        const [entry] = await db.select({
-          id: archiveEntries.id,
-          title: archiveEntries.title,
-          directoryName: archiveDirectories.name,
-        }).from(archiveEntries)
-          .innerJoin(archiveDirectories, eq(archiveDirectories.id, archiveEntries.directoryId))
-          .where(and(
-            eq(archiveEntries.id, input.entryId),
-            isStaff(ctx.user) ? undefined : and(eq(archiveEntries.archived, false), activeDirectory)
-          )).limit(1);
-        if (!entry) {
-          throw new TRPCError({ code: "NOT_FOUND", message: "Archive entry not available" });
-        }
-        // Identity and timestamp are server/database supplied, never client input.
-        // The unique pending index makes retries/double clicks safe.
-        await db.insert(archiveCopyRequests).values({
-          entryId: entry.id,
-          entryTitle: entry.title,
-          directoryName: entry.directoryName,
-          userId: ctx.user.id,
-          requesterName: ctx.user.name,
-          requesterEmail: ctx.user.email,
-        }).onDuplicateKeyUpdate({ set: { id: sql`${archiveCopyRequests.id}` } });
-        return { success: true };
+        return db.transaction(async tx => {
+          const accountKey = copyRequestAccountKey(ctx.user.id);
+          // One persistent lock per account serializes concurrent submissions,
+          // across tabs, devices and server instances. Initialize an expired window
+          // so requests made earlier today (before deployment) are counted as well.
+          await tx.insert(archiveRateLimits).values({
+            key: accountKey, attempts: 0, windowStart: new Date("2000-01-01T00:00:00Z"),
+          }).onDuplicateKeyUpdate({ set: { key: accountKey } });
+          const [account] = await tx.select().from(archiveRateLimits)
+            .where(eq(archiveRateLimits.key, accountKey)).for("update");
+          const now = new Date();
+          const { start, end } = copyRequestDay(now);
+          const [entry] = await tx.select({
+            id: archiveEntries.id,
+            title: archiveEntries.title,
+            directoryName: archiveDirectories.name,
+          }).from(archiveEntries)
+            .innerJoin(archiveDirectories, eq(archiveDirectories.id, archiveEntries.directoryId))
+            .where(and(
+              eq(archiveEntries.id, input.entryId),
+              isStaff(ctx.user) ? undefined : and(eq(archiveEntries.archived, false), activeDirectory)
+            )).limit(1);
+          if (!entry) {
+            throw new TRPCError({ code: "NOT_FOUND", message: "Archive entry not available" });
+          }
+          const entryKey = copyRequestEntryKey(ctx.user.id, entry.id);
+          const [marker] = await tx.select({ key: archiveRateLimits.key }).from(archiveRateLimits)
+            .where(and(eq(archiveRateLimits.key, entryKey), gte(archiveRateLimits.windowStart, start)));
+          const [previousToday] = await tx.select({ id: archiveCopyRequests.id })
+            .from(archiveCopyRequests).where(and(
+              eq(archiveCopyRequests.userId, ctx.user.id),
+              eq(archiveCopyRequests.entryId, entry.id),
+              gte(archiveCopyRequests.requestedAt, start)
+            )).limit(1);
+          // A retry or duplicate from any device is idempotent, even if the
+          // administrator has already handled the original request today.
+          if (marker || previousToday) return { success: true, requestedUntil: end.getTime() };
+          let attempts = account.attempts;
+          if (account.windowStart.getTime() !== start.getTime()) {
+            const [historical] = await tx.select({ count: sql<number>`COUNT(*)` })
+              .from(archiveCopyRequests).where(and(
+                eq(archiveCopyRequests.userId, ctx.user.id), gte(archiveCopyRequests.requestedAt, start)
+              ));
+            attempts = Number(historical?.count || 0);
+          }
+          if (attempts >= COPY_REQUESTS_PER_DAY) {
+            // Do not disclose the numerical quota to the reader.
+            throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Unable to send your request at this time. Please try again later." });
+          }
+          // A still-pending older request remains in the inbox rather than
+          // generating duplicate work for the administrator.
+          await tx.insert(archiveCopyRequests).values({
+            entryId: entry.id,
+            entryTitle: entry.title,
+            directoryName: entry.directoryName,
+            userId: ctx.user.id,
+            requesterName: ctx.user.name,
+            requesterEmail: ctx.user.email,
+            requestedAt: now,
+          }).onDuplicateKeyUpdate({ set: { id: sql`${archiveCopyRequests.id}` } });
+          await tx.insert(archiveRateLimits).values({
+            key: entryKey, attempts: 1, windowStart: start,
+          }).onDuplicateKeyUpdate({ set: { attempts: 1, windowStart: start } });
+          await tx.update(archiveRateLimits).set({ attempts: attempts + 1, windowStart: start })
+            .where(eq(archiveRateLimits.key, accountKey));
+          return { success: true, requestedUntil: end.getTime() };
+        });
       }),
     copyRequestCount: admin.query(async () => {
       const db = await database();
@@ -511,11 +567,27 @@ export function createArchiveRouter(
                 )
               )
           : [];
+        // Only return this reader's cooldown state for the entries on this page.
+        // The remaining daily quota and all other users' requests stay server-side.
+        const { start, end } = copyRequestDay();
+        const entryIds = entries.map(e => e.entry.id);
+        const keys = entryIds.map(entryId => copyRequestEntryKey(ctx.user.id, entryId));
+        const [markers, recent] = entryIds.length ? await Promise.all([
+          db.select({ key: archiveRateLimits.key }).from(archiveRateLimits)
+            .where(and(inArray(archiveRateLimits.key, keys), gte(archiveRateLimits.windowStart, start))),
+          db.select({ entryId: archiveCopyRequests.entryId }).from(archiveCopyRequests)
+            .where(and(eq(archiveCopyRequests.userId, ctx.user.id),
+              inArray(archiveCopyRequests.entryId, entryIds), gte(archiveCopyRequests.requestedAt, start))),
+        ]) : [[], []];
+        const requestedKeys = new Set(markers.map(marker => marker.key));
+        const requestedEntries = new Set(recent.map(request => request.entryId));
         return {
           total: Number(countResult[0]?.count || 0),
           items: entries.map(({ entry, operator }) => ({
             ...entry,
             operator,
+            copyRequestedUntil: requestedEntries.has(entry.id) || requestedKeys.has(copyRequestEntryKey(ctx.user.id, entry.id))
+              ? end.getTime() : null,
             attachments: files.filter(f => f.entryId === entry.id),
           })),
         };
