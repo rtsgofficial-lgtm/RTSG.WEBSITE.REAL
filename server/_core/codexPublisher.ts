@@ -1,4 +1,5 @@
-import type { Express, Request, Response, NextFunction } from "express";
+import express, { type Express, type Request, type Response, type NextFunction } from "express";
+import { decodeUpload, sniffRaster } from "./safeImage";
 import crypto from "crypto";
 import sharp from "sharp";
 import { z } from "zod";
@@ -52,7 +53,7 @@ const codexArticleSchema = z.object({
 });
 
 const codexImageSchema = z.object({
-  imageBase64: z.string().min(1),
+  imageBase64: z.string().min(1).max(Math.ceil(MAX_IMAGE_BYTES / 3) * 4),
   mimeType: z.string().trim().min(1).max(64),
   filename: z.string().trim().max(180).optional(),
 });
@@ -285,8 +286,10 @@ async function withPublisherAudit(
   let articleId: number | null = null;
 
   try {
-    publisher = await authenticatePublisher(req, requiredScope);
-    await ensureRateLimit({ publisher, action });
+    publisher = action === "image_upload" && res.locals?.authenticatedImagePublisher
+      ? res.locals.authenticatedImagePublisher as AuthenticatedPublisher
+      : await authenticatePublisher(req, requiredScope);
+    if (!res.locals?.authenticatedImagePublisher || action !== "image_upload") await ensureRateLimit({ publisher, action });
     const result = await handler(publisher);
     articleId = result.articleId ?? null;
     await db.createCodexPublisherLog({
@@ -440,11 +443,13 @@ export async function handleUploadCodexImage(req: Request, res: Response) {
         });
       }
 
-      const imageBuffer = Buffer.from(input.imageBase64, "base64");
-      if (imageBuffer.length === 0 || imageBuffer.length > MAX_IMAGE_BYTES) {
-        throw Object.assign(new Error("Image must be 10 MB or smaller."), {
-          status: 400,
-        });
+      let imageBuffer: Buffer;
+      try {
+        imageBuffer = decodeUpload(input.imageBase64, MAX_IMAGE_BYTES);
+        const expected = mimeType === "image/jpg" ? "jpeg" : mimeType.slice(6);
+        if (sniffRaster(imageBuffer) !== expected) throw new Error("Image signature mismatch");
+      } catch {
+        throw Object.assign(new Error("Invalid image or image exceeds the 10 MB limit."), { status: 400 });
       }
 
       const safeName =
@@ -454,14 +459,14 @@ export async function handleUploadCodexImage(req: Request, res: Response) {
           .replace(/^-+|-+$/g, "")
           .toLowerCase()
           .slice(0, 80) || "article-image";
-      const image = sharp(imageBuffer, { failOn: "error" }).rotate();
+      const image = sharp(imageBuffer, { failOn: "error", limitInputPixels: 24_000_000 }).rotate();
       const metadata = await image.metadata();
       const originalWidth = metadata.width ?? RESPONSIVE_IMAGE_WIDTHS.at(-1)!;
       const responsive = [];
 
       for (const width of RESPONSIVE_IMAGE_WIDTHS) {
         if (width > originalWidth && responsive.length > 0) continue;
-        const webpBuffer = await sharp(imageBuffer, { failOn: "error" })
+        const webpBuffer = await sharp(imageBuffer, { failOn: "error", limitInputPixels: 24_000_000 })
           .rotate()
           .resize({ width, withoutEnlargement: true })
           .webp({ quality: 82 })
@@ -501,5 +506,19 @@ export function registerCodexPublisherApi(app: Express) {
   app.use("/api/codex", readJsonBody, enforceHttps, restrictCors);
   app.post("/api/codex/articles", handleCreateCodexArticle);
   app.post("/api/codex/articles/:id/publish", handlePublishCodexArticle);
-  app.post("/api/codex/images", handleUploadCodexImage);
+  app.post("/api/codex/images",
+    async (req, res, next) => {
+      try {
+        const publisher = await authenticatePublisher(req, "image:upload");
+        await ensureRateLimit({ publisher, action: "image_upload" });
+        res.locals.authenticatedImagePublisher = publisher;
+        next();
+      } catch (error) {
+        const status = Number((error as { status?: number }).status) || 500;
+        res.status(status).json({ error: status === 429 ? "Upload limit reached" : "Image upload authorization failed" });
+      }
+    },
+    express.json({ limit: "15mb", inflate: false }),
+    handleUploadCodexImage
+  );
 }

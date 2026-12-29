@@ -155,8 +155,7 @@ Available pre-defined system envs:
 - `OWNER_OPEN_ID`, `OWNER_NAME`: Owner's info
 - `BUILT_IN_FORGE_API_URL`: Manus built-in apis (includes llm, storage, data_api, notification, etc...)
 - `BUILT_IN_FORGE_API_KEY`: Bearer token used by Manus built-in apis (server-side)
-- `VITE_FRONTEND_FORGE_API_KEY`: Bearer token for frontend access to Manus built-in apis
-- `VITE_FRONTEND_FORGE_API_URL`: Manus built-in apis URL for frontend
+- `VITE_GOOGLE_MAPS_BROWSER_KEY`: Optional public Google Maps browser key (restrict it to expected RTSG HTTPS referrers and the Maps JavaScript API). Never put server bearer tokens in a `VITE_*` variable.
 - `TURNSTILE_SECRET`: Cloudflare Turnstile widget secret used by the backend to verify tokens
 - `TURNSTILE_HOSTNAMES`: Comma-separated production hostnames allowed by Turnstile siteverify, for example `rtsg.org,www.rtsg.org,news.rtsg.org`
 - `VITE_TURNSTILE_SITE_KEY`: Optional frontend override for the Turnstile site key; defaults to the RTSG widget site key

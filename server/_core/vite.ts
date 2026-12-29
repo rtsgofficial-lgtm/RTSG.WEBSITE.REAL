@@ -11,7 +11,7 @@ export async function setupVite(app: Express, server: Server) {
   const serverOptions = {
     middlewareMode: true,
     hmr: { server },
-    allowedHosts: true as const,
+    allowedHosts: ["localhost", "rtsg.org", "www.rtsg.org", "news.rtsg.org"],
   };
 
   const vite = await createViteServer({

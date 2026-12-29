@@ -11,6 +11,7 @@ import { toast } from "sonner";
 
 export default function AdminLogin() {
   const [, navigate] = useLocation();
+  const utils = trpc.useUtils();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -21,9 +22,14 @@ export default function AdminLogin() {
   const { data: credStatus } = trpc.adminAuth.hasCredentials.useQuery();
 
   const login = trpc.adminAuth.login.useMutation({
-    onSuccess: data => {
-      localStorage.setItem("admin_token", data.token);
-      localStorage.setItem("admin_username", data.username);
+    onSuccess: async () => {
+      await utils.adminAuth.verify.invalidate(undefined, { refetchType: "none" });
+      const session = await utils.adminAuth.verify.fetch().catch(() => null);
+      if (!session?.valid) {
+        toast.error("Admin session could not be established.");
+        turnstileRef.current?.reset();
+        return;
+      }
       toast.success("Welcome back, admin.");
       navigate("/admin/dashboard");
     },
@@ -37,6 +43,7 @@ export default function AdminLogin() {
     onSuccess: () => {
       toast.success("Admin credentials created. Please log in.");
       setIsSetup(false);
+      void utils.adminAuth.hasCredentials.invalidate();
       setPassword("");
     },
     onError: err => {
@@ -113,7 +120,7 @@ export default function AdminLogin() {
                   onChange={e => setPassword(e.target.value)}
                   placeholder="••••••••"
                   required
-                  minLength={6}
+                  minLength={needsSetup || isSetup ? 12 : 6}
                   className="w-full pl-10 pr-12 py-3 rounded-xl bg-white/5 border border-white/10 text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary/50 focus:ring-1 focus:ring-primary/30 transition-all"
                 />
                 <button

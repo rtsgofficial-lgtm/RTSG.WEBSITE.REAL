@@ -111,9 +111,7 @@ describe("adminAuth", () => {
   it("verify returns invalid for random token", async () => {
     const ctx = createContext(null);
     const caller = appRouter.createCaller(ctx);
-    const result = await caller.adminAuth.verify({
-      token: "random-invalid-token",
-    });
+    const result = await appRouter.createCaller(createContext(null, { "x-admin-token": "random-invalid-token" })).adminAuth.verify();
     expect(result.valid).toBe(false);
   });
 });

@@ -107,18 +107,14 @@ type WorldProfileForm = {
 
 export default function AdminDashboard() {
   const [, navigate] = useLocation();
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, logout: logoutWebsite } = useAuth();
   const isSsoAdmin = user?.role === "admin";
   const [activeTab, setActiveTab] = useState<Tab>(getInitialDashboardTab);
   const [verified, setVerified] = useState(false);
 
-  const token = localStorage.getItem("admin_token") || "";
-
-  const { data: verifyData, isLoading: verifying } =
-    trpc.adminAuth.verify.useQuery(
-      { token },
-      { enabled: !!token && !isSsoAdmin, retry: false }
-    );
+  const utils = trpc.useUtils();
+  const { data: verifyData, isLoading: verifying, isError: verificationError } =
+    trpc.adminAuth.verify.useQuery(undefined, { enabled: !authLoading, retry: false, refetchOnWindowFocus: true });
   const requestCount = trpc.archive.copyRequestCount.useQuery(undefined, {
     enabled: verified && !authLoading && !verifying && (isSsoAdmin || !!verifyData?.valid),
     refetchInterval: 30_000,
@@ -128,40 +124,29 @@ export default function AdminDashboard() {
   const pendingRequests = requestCount.data?.pending;
 
   useEffect(() => {
-    if (isSsoAdmin) {
+    if (authLoading || verifying) return;
+    if (isSsoAdmin || verifyData?.valid) {
       setVerified(true);
-      return;
-    }
-    if (authLoading) {
-      return;
-    }
-    if (!token) {
+    } else if (verifyData || verificationError) {
+      setVerified(false);
       navigate("/admin");
-      return;
     }
-    if (verifyData && !verifyData.valid) {
-      localStorage.removeItem("admin_token");
-      localStorage.removeItem("admin_username");
-      navigate("/admin");
-    } else if (verifyData?.valid) {
-      setVerified(true);
-    }
-  }, [token, verifyData, navigate, isSsoAdmin, authLoading]);
+  }, [verifyData, verificationError, verifying, navigate, isSsoAdmin, authLoading]);
 
   const logoutMutation = trpc.adminAuth.logout.useMutation({
-    onSuccess: () => {
-      localStorage.removeItem("admin_token");
-      localStorage.removeItem("admin_username");
-      navigate("/admin");
-    },
+    onError: () => toast.error("Could not sign out. Please try again."),
   });
-
-  const handleLogout = () => {
-    if (isSsoAdmin && !token) {
-      navigate("/profile");
-      return;
+  const handleLogout = async () => {
+    try {
+      if (verifyData?.valid) await logoutMutation.mutateAsync();
+      if (isSsoAdmin) await logoutWebsite();
+      utils.adminAuth.verify.setData(undefined, { valid: false, username: null });
+      setVerified(false);
+      // Clear all in-memory admin query data, including contact and user records.
+      window.location.assign("/admin");
+    } catch {
+      toast.error("Could not sign out. Please try again.");
     }
-    logoutMutation.mutate({ token });
   };
 
   if (authLoading || verifying || !verified) {
@@ -198,7 +183,7 @@ export default function AdminDashboard() {
   ] as const;
   const identity = isSsoAdmin
     ? user?.email || user?.name || "admin"
-    : localStorage.getItem("admin_username") || "admin";
+    : verifyData?.username || "admin";
 
   const selectTab = (tab: Tab) => {
     setActiveTab(tab);
@@ -271,7 +256,7 @@ export default function AdminDashboard() {
           {activeTab === "shop" && <ShopPanel />}
           {activeTab === "world" && <WorldPanel />}
           {activeTab === "automation" && <AutomationPanel />}
-          {activeTab === "settings" && <SettingsPanel token={token} />}
+          {activeTab === "settings" && <SettingsPanel />}
           {activeTab === "logs" && <LogsPanel />}
         </main>
       </div>
@@ -2265,7 +2250,7 @@ function AutomationPanel() {
 }
 
 // Settings Panel Component
-function SettingsPanel({ token }: { token: string }) {
+function SettingsPanel() {
   const { data: settingsData, isLoading: constructionLoading } =
     trpc.settings.getConstructionMode.useQuery();
   const {

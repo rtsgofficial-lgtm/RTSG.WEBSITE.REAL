@@ -5,6 +5,13 @@ import type { TrpcContext } from "./context";
 
 const t = initTRPC.context<TrpcContext>().create({
   transformer: superjson,
+  errorFormatter({ shape, error }) {
+    // Unexpected driver/provider errors can include SQL, query parameters or
+    // sensitive infrastructure information. Never return them to the client.
+    return error.code === "INTERNAL_SERVER_ERROR"
+      ? { ...shape, message: "The server could not complete this request." }
+      : shape;
+  },
 });
 
 export const router = t.router;

@@ -1,4 +1,3 @@
-import { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
 import { ForbiddenError } from "@shared/_core/errors";
 import { parse as parseCookieHeader } from "cookie";
 import type { Request } from "express";
@@ -6,6 +5,7 @@ import { SignJWT, jwtVerify } from "jose";
 import type { User } from "../../drizzle/schema";
 import * as db from "../db";
 import { ENV } from "./env";
+import { ACCOUNT_COOKIE_NAME } from "./cookies";
 import { credentialSessionProof, isVerifiedPasswordHash } from "./accountSecurity";
 import { timingSafeEqual } from "node:crypto";
 
@@ -58,7 +58,7 @@ class LocalAuthService {
     options: { expiresInMs?: number } = {}
   ): Promise<string> {
     const issuedAt = Date.now();
-    const expiresInMs = options.expiresInMs ?? ONE_YEAR_MS;
+    const expiresInMs = options.expiresInMs ?? 30 * 24 * 60 * 60 * 1000;
     const expirationSeconds = Math.floor((issuedAt + expiresInMs) / 1000);
     const secretKey = this.getSessionSecret();
 
@@ -106,7 +106,7 @@ class LocalAuthService {
 
   async authenticateRequest(req: Request): Promise<User> {
     const cookies = this.parseCookies(req.headers.cookie);
-    const sessionCookie = cookies.get(COOKIE_NAME);
+    const sessionCookie = cookies.get(ACCOUNT_COOKIE_NAME);
     const session = await this.verifySession(sessionCookie);
 
     if (!session) {
@@ -128,8 +128,6 @@ class LocalAuthService {
     if (!timingSafeEqual(Buffer.from(expected, "hex"), Buffer.from(session.credentialProof, "hex"))) {
       throw ForbiddenError("Session expired");
     }
-    await db.updateUserLastSignedIn(user.id);
-
     return user;
   }
 }

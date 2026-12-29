@@ -105,13 +105,15 @@ function isNewsHost(hostname: string) {
 function getRequestOrigin(req?: Request) {
   if (!req) return ENV.siteUrl;
 
-  const forwardedProto = req.headers["x-forwarded-proto"];
-  const protocol = Array.isArray(forwardedProto)
-    ? forwardedProto[0]
-    : forwardedProto?.split(",")[0] || req.protocol;
-  const host = req.get("host");
-
-  return host ? `${protocol}://${host}` : ENV.siteUrl;
+  const host = (req.get("host") ?? "").toLowerCase();
+  const trustedHosts = new Set(["rtsg.org", "www.rtsg.org", "news.rtsg.org"]);
+  if (trustedHosts.has(host)) return `https://${host}`;
+  if (!ENV.isProduction && /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)) {
+    return `http://${host}`;
+  }
+  // Never echo arbitrary Host or forwarded protocol headers into canonical
+  // links or cacheable structured data.
+  return new URL(ENV.siteUrl).origin;
 }
 
 function absoluteUrl(value: string, origin = ENV.siteUrl) {
@@ -665,7 +667,8 @@ export async function renderSeoPage(
   req?: Request
 ) {
   const origin = getRequestOrigin(req);
-  const requestUrl = new URL(originalUrl, origin);
+  const parsedUrl = new URL(originalUrl, origin);
+  const requestUrl = parsedUrl.origin === origin ? parsedUrl : new URL("/", origin);
   const meta = await getPageMeta(requestUrl.pathname, {
     hostname: requestUrl.hostname,
     origin,

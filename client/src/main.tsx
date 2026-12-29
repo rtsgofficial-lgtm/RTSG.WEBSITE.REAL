@@ -1,7 +1,7 @@
 import { trpc } from "@/lib/trpc";
 import { UNAUTHED_ERR_MSG } from "@shared/const";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { httpBatchLink, TRPCClientError } from "@trpc/client";
+import { httpBatchLink, httpLink, splitLink, TRPCClientError } from "@trpc/client";
 import { getQueryKey } from "@trpc/react-query";
 import type { NewsCategory } from "@shared/newsCategories";
 import { ABOUT_EDITORIAL_SLUG } from "@shared/aboutIntro";
@@ -13,6 +13,10 @@ import "./index.css";
 import "./pages/editorial.css";
 
 const queryClient = new QueryClient();
+// Remove bearer credentials and cached personal data from earlier releases.
+try {
+  for (const key of ["admin_token", "admin_username", "manus-runtime-user-info"]) localStorage.removeItem(key);
+} catch { /* Storage may be unavailable. */ }
 
 const seed = (key: readonly unknown[], value: unknown) => {
   queryClient.setQueryDefaults(key, { staleTime: 60_000 });
@@ -107,21 +111,18 @@ queryClient.getMutationCache().subscribe(event => {
   }
 });
 
+const rpcOptions = {
+  url: "/api/trpc",
+  transformer: superjson,
+  fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+    globalThis.fetch(input, { ...init, credentials: "include", cache: "no-store" }),
+};
 const trpcClient = trpc.createClient({
   links: [
-    httpBatchLink({
-      url: "/api/trpc",
-      transformer: superjson,
-      headers() {
-        const adminToken = localStorage.getItem("admin_token");
-        return adminToken ? { "x-admin-token": adminToken } : {};
-      },
-      fetch(input, init) {
-        return globalThis.fetch(input, {
-          ...(init ?? {}),
-          credentials: "include",
-        });
-      },
+    splitLink({
+      condition: op => ["upload.image", "users.uploadAvatar", "pdfResources.create", "auth.login", "adminAuth.login", "auth.logout", "adminAuth.logout", "auth.me", "adminAuth.verify"].includes(op.path),
+      true: httpLink(rpcOptions),
+      false: httpBatchLink({ ...rpcOptions, maxItems: 30 }),
     }),
   ],
 });

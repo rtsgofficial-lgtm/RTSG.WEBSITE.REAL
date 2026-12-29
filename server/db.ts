@@ -330,7 +330,6 @@ export async function getPublicUserProfile(userId: number) {
         avatarUrl: users.avatarUrl,
         profileBio,
         createdAt: users.createdAt,
-        lastSignedIn: users.lastSignedIn,
         articleCount: sql<number>`(SELECT COUNT(*) FROM articles WHERE articles.authorId = ${users.id} AND articles.isPublished = true)`,
       })
       .from(users)
@@ -692,15 +691,22 @@ export async function getAdminCredentialByUsername(username: string) {
   return result.length > 0 ? result[0] : undefined;
 }
 
-export async function createAdminCredential(
-  username: string,
-  passwordHash: string
-) {
-  const db = await getDb();
-  if (!db) return;
-  await db
-    .insert(adminCredentials)
-    .values({ username: normalizeAdminUsername(username), passwordHash });
+export async function upgradeAdminPassword(id: number, oldHash: string, passwordHash: string) {
+  const database = await getDb();
+  if (!database) throw new Error("Database unavailable");
+  await database.update(adminCredentials).set({ passwordHash })
+    .where(and(eq(adminCredentials.id, id), eq(adminCredentials.passwordHash, oldHash)));
+}
+
+export async function createInitialAdminCredential(username: string, passwordHash: string) {
+  const database = await getDb();
+  if (!database) throw new Error("Database unavailable");
+  return database.transaction(async tx => {
+    const rows = await tx.select({ id: adminCredentials.id }).from(adminCredentials).for("update");
+    if (rows.length) return false;
+    await tx.insert(adminCredentials).values({ username: normalizeAdminUsername(username), passwordHash });
+    return true;
+  });
 }
 
 export async function adminCredentialExists() {
@@ -1987,5 +1993,5 @@ export async function incrementViewCount(articleId: number) {
   await db
     .update(articles)
     .set({ viewCount: sql`viewCount + 1` })
-    .where(eq(articles.id, articleId));
+    .where(and(eq(articles.id, articleId), eq(articles.isPublished, true)));
 }

@@ -7,7 +7,8 @@ import { createServer } from "http";
 import net from "net";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerStorageProxy } from "./storageProxy";
-import { appRouter } from "../routers";
+import { createRpcGuard, installSecurityHeaders, installCodexBodyLimits } from "./httpSecurity";
+import { appRouter, isDashboardAuthenticated } from "../routers";
 import { createContext } from "./context";
 import { registerCodexPublisherApi } from "./codexPublisher";
 import { handleStripeWebhook } from "./stripeCheckout";
@@ -37,16 +38,15 @@ async function findAvailablePort(startPort: number = 3000): Promise<number> {
 async function startServer() {
   const app = express();
   const server = createServer(app);
+  installSecurityHeaders(app);
   app.post("/api/stripe/webhook", express.raw({ type: "application/json" }), handleStripeWebhook);
   registerArchiveStorage(app);
   if (!ARCHIVE_UNDER_CONSTRUCTION) startArchiveIndexer();
-  // Configure body parser with larger size limit for file uploads
-  app.use(express.json({ limit: "50mb" }));
-  app.use(express.urlencoded({ limit: "50mb", extended: true }));
+  installCodexBodyLimits(app);
   registerCodexPublisherApi(app);
   registerStorageProxy(app);
   registerLibraryCovers(app);
-  app.use(["/login", "/forgot-password", "/reset-password"], (_req, res, next) => {
+  app.use(["/login", "/forgot-password", "/reset-password", "/admin", "/profile"], (_req, res, next) => {
     res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("Referrer-Policy", "no-referrer");
     next();
@@ -55,16 +55,7 @@ async function startServer() {
   // tRPC API
   app.use(
     "/api/trpc",
-    // Let crawlers fetch public rendering data, without indexing raw JSON as
-    // a search result. Authentication/authorization remain unchanged.
-    (req, res, next) => {
-      res.setHeader("X-Robots-Tag", "noindex, nofollow");
-      if (/(?:^|[,/])(?:auth|adminAuth)\./.test(req.path)) {
-        res.setHeader("Cache-Control", "private, no-store");
-        res.setHeader("Referrer-Policy", "no-referrer");
-      }
-      next();
-    },
+    createRpcGuard(isDashboardAuthenticated),
     createExpressMiddleware({
       router: appRouter,
       createContext,

@@ -1,6 +1,6 @@
-import { publicNewsArticle } from "./_core/newsHtml";
+import type { Request } from "express";
+import { publicNewsArticle, sanitizeNewsHtml, safeNewsUrl } from "./_core/newsHtml";
 import { createArchiveRouter } from "./archive/router";
-import { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
 import {
   EDITABLE_GLOBE_PROFILE_FIELDS,
   GLOBE_PROFILES,
@@ -8,7 +8,7 @@ import {
 } from "@shared/globeProfiles";
 import { NEWS_CATEGORIES, normalizeNewsCategory } from "@shared/newsCategories";
 import { createArticleSlug } from "@shared/newsSlugs";
-import { getSessionCookieOptions } from "./_core/cookies";
+import { getSessionCookieOptions, ACCOUNT_COOKIE_NAME } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import {
   publicProcedure,
@@ -39,6 +39,8 @@ import {
 import { storagePut } from "./storage";
 import crypto from "crypto";
 import { ENV } from "./_core/env";
+import { ADMIN_COOKIE, ADMIN_SESSION_TTL, adminCookieOptions, hashAdminPassword, verifyAdminPassword, readAdminToken } from "./_core/adminSecurity";
+import { safeImage, enforceUploadQuota, decodeUpload, MAX_IMAGE_BASE64 } from "./_core/safeImage";
 import { hashVerifiedPassword, verifyAccountPassword, hashRecoveryToken } from "./_core/accountSecurity";
 import {
   CODEX_PUBLISHER_SCOPES,
@@ -185,16 +187,6 @@ const modProcedure = protectedProcedure.use(({ ctx, next }) => {
   }
   return next({ ctx });
 });
-
-// ─── Helper: hash password with crypto ──────────────────────────────────────
-
-function hashPassword(password: string): string {
-  return crypto.createHash("sha256").update(password).digest("hex");
-}
-
-function verifyPassword(password: string, hash: string): boolean {
-  return hashPassword(password) === hash;
-}
 
 function normalizeEmail(email: string) {
   return email.trim().toLowerCase();
@@ -400,19 +392,20 @@ async function setSessionCookie(
   user: NonNullable<Awaited<ReturnType<typeof db.getUserById>>>,
   verifiedPasswordHash: string
 ) {
+  const sessionLifetime = user.role === "admin" ? 8 * 60 * 60 * 1000 : user.role === "moderator" ? 24 * 60 * 60 * 1000 : 30 * 24 * 60 * 60 * 1000;
   const sessionToken = await import("./_core/sdk").then(({ sdk }) =>
     sdk.createSessionToken(user.openId, {
       name: user.name || "",
       passwordHash: verifiedPasswordHash,
-      expiresInMs: ONE_YEAR_MS,
+      expiresInMs: sessionLifetime,
     })
   );
 
   const cookieOptions = getSessionCookieOptions(ctx.req);
 
-  ctx.res.cookie(COOKIE_NAME, sessionToken, {
+  ctx.res.cookie(ACCOUNT_COOKIE_NAME, sessionToken, {
     ...cookieOptions,
-    maxAge: ONE_YEAR_MS,
+    maxAge: sessionLifetime,
   });
 }
 
@@ -495,7 +488,7 @@ function clearFallbackAdminLoginFailures(username: string) {
 
 function cleanExpiredSessions() {
   const now = Date.now();
-  const TTL = 24 * 60 * 60 * 1000;
+  const TTL = ADMIN_SESSION_TTL;
   Array.from(adminSessions.entries()).forEach(([token, session]) => {
     if (now - session.createdAt > TTL) {
       adminSessions.delete(token);
@@ -513,6 +506,10 @@ function getAdminSessionByToken(token: string | undefined) {
   if (!token) return null;
   cleanExpiredSessions();
   return adminSessions.get(token) ?? null;
+}
+
+export function isDashboardAuthenticated(req: Request) {
+  return validateAdminToken(readAdminToken(req));
 }
 
 function getHeaderValue(value: string | string[] | undefined) {
@@ -534,7 +531,7 @@ function getRequestUserAgent(ctx: { req: any }) {
 }
 
 function getAdminActor(ctx: { req: any; user: any }) {
-  const authHeader = getHeaderValue(ctx.req.headers["x-admin-token"]);
+  const authHeader = readAdminToken(ctx.req);
   const dashboardSession = getAdminSessionByToken(authHeader);
 
   if (dashboardSession) {
@@ -879,7 +876,7 @@ const dashboardProcedure = publicProcedure.use(({ ctx, next }) => {
   if (ctx.user?.role === "admin") {
     return next({ ctx });
   }
-  const authHeader = ctx.req.headers["x-admin-token"] as string | undefined;
+  const authHeader = readAdminToken(ctx.req);
   if (getAdminSessionByToken(authHeader)) {
     return next({ ctx });
   }
@@ -1025,7 +1022,14 @@ export const appRouter = router({
 
     logout: publicProcedure.mutation(({ ctx }) => {
       const cookieOptions = getSessionCookieOptions(ctx.req);
-      ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
+      ctx.res.clearCookie(ACCOUNT_COOKIE_NAME, cookieOptions);
+      // Signing out of the website must also end any separate dashboard session
+      // on this hostname.
+      const adminToken = readAdminToken(ctx.req);
+      if (adminToken) {
+        adminSessions.delete(adminToken);
+        ctx.res.clearCookie(ADMIN_COOKIE, adminCookieOptions);
+      }
       return { success: true } as const;
     }),
   }),
@@ -1036,8 +1040,8 @@ export const appRouter = router({
     login: publicProcedure
       .input(
         z.object({
-          username: z.string(),
-          password: z.string(),
+          username: z.string().trim().min(1).max(100),
+          password: z.string().min(1).max(1024),
           turnstileToken: turnstileTokenSchema,
         })
       )
@@ -1064,7 +1068,8 @@ export const appRouter = router({
 
         const cred = await db.getAdminCredentialByUsername(input.username);
 
-        if (!cred || !verifyPassword(input.password, cred.passwordHash)) {
+        const verification = cred ? await verifyAdminPassword(input.password, cred.passwordHash) : null;
+        if (!cred || !verification?.valid) {
           const failedAttempt = await db.recordFailedAdminLoginAttempt(
             username,
             ADMIN_LOGIN_MAX_FAILED_ATTEMPTS,
@@ -1100,58 +1105,57 @@ export const appRouter = router({
           });
         }
 
+        if (verification.needsUpgrade) {
+          await db.upgradeAdminPassword(cred.id, cred.passwordHash, await hashAdminPassword(input.password));
+        }
         await db.clearAdminLoginFailures(username);
         clearFallbackAdminLoginFailures(username);
 
+        const previousToken = readAdminToken(ctx.req);
+        if (previousToken) adminSessions.delete(previousToken);
+        cleanExpiredSessions();
         const token = crypto.randomBytes(32).toString("hex");
         adminSessions.set(token, {
           username: cred.username,
           createdAt: Date.now(),
         });
         await logAdminAuthAction(ctx, "admin.login_success", cred.username);
-        return { success: true, token, username: cred.username };
+        ctx.res.cookie(ADMIN_COOKIE, token, { ...adminCookieOptions, maxAge: ADMIN_SESSION_TTL });
+        return { success: true, username: cred.username };
       }),
-    verify: publicProcedure
-      .input(z.object({ token: z.string() }))
-      .query(({ input }) => {
-        return { valid: validateAdminToken(input.token) };
-      }),
-    logout: publicProcedure
-      .input(z.object({ token: z.string() }))
+    verify: publicProcedure.query(({ ctx }) => {
+      const session = getAdminSessionByToken(readAdminToken(ctx.req));
+      return { valid: Boolean(session), username: session?.username ?? null };
+    }),
+    logout: publicProcedure.mutation(async ({ ctx }) => {
+      const token = readAdminToken(ctx.req);
+      const session = getAdminSessionByToken(token);
+      if (token) adminSessions.delete(token);
+      ctx.res.clearCookie(ADMIN_COOKIE, adminCookieOptions);
+      if (session) await logAdminAuthAction(ctx, "admin.logout", session.username);
+      return { success: true };
+    }),
+    setup: adminProcedure
+      .input(z.object({
+        username: z.string().trim().min(3).max(100),
+        password: z.string().min(12).max(1024),
+        turnstileToken: turnstileTokenSchema,
+      }))
       .mutation(async ({ input, ctx }) => {
-        const session = getAdminSessionByToken(input.token);
-        adminSessions.delete(input.token);
-        if (session) {
-          await logAdminAuthAction(ctx, "admin.logout", session.username);
+        if (process.env.ADMIN_BOOTSTRAP_ENABLED !== "true") {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Admin setup is disabled" });
         }
-        return { success: true };
-      }),
-    setup: publicProcedure
-      .input(
-        z.object({
-          username: z.string().min(3),
-          password: z.string().min(6),
-          turnstileToken: turnstileTokenSchema,
-        })
-      )
-      .mutation(async ({ input, ctx }) => {
         await verifyTurnstileToken(ctx, input.turnstileToken, "admin_setup");
-
-        const exists = await db.adminCredentialExists();
-        if (exists) {
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: "Admin credentials already configured",
-          });
+        if (!await db.createInitialAdminCredential(input.username, await hashAdminPassword(input.password))) {
+          throw new TRPCError({ code: "CONFLICT", message: "Admin credentials already configured" });
         }
-        const passwordHash = hashPassword(input.password);
-        await db.createAdminCredential(input.username, passwordHash);
         await logAdminAuthAction(ctx, "admin.setup", input.username);
         return { success: true };
       }),
-    hasCredentials: publicProcedure.query(async () => {
-      const exists = await db.adminCredentialExists();
-      return { exists };
+    hasCredentials: publicProcedure.query(async ({ ctx }) => {
+      const setupAvailable = ctx.user?.role === "admin" && process.env.ADMIN_BOOTSTRAP_ENABLED === "true";
+      // Don't expose provisioning state to unauthenticated visitors.
+      return { exists: setupAvailable ? await db.adminCredentialExists() : true };
     }),
   }),
 
@@ -1290,12 +1294,11 @@ export const appRouter = router({
         return db.searchMentionableUsers(input?.query ?? "");
       }),
     uploadAvatar: protectedProcedure
-      .input(z.object({ imageBase64: z.string(), mimeType: z.string() }))
+      .input(z.object({ imageBase64: z.string().max(MAX_IMAGE_BASE64), mimeType: z.string().max(64) }))
       .mutation(async ({ input, ctx }) => {
-        const buffer = Buffer.from(input.imageBase64, "base64");
-        const ext = input.mimeType.split("/")[1] || "png";
-        const key = `avatars/${ctx.user.id}-${Date.now()}.${ext}`;
-        const { url } = await storagePut(key, buffer, input.mimeType);
+        enforceUploadQuota(`avatar:${ctx.user.id}`, 10);
+        const buffer = await safeImage(input.imageBase64, input.mimeType, 768);
+        const { url } = await storagePut(`avatars/${ctx.user.id}-${crypto.randomUUID()}.webp`, buffer, "image/webp");
         await db.updateUserAvatar(ctx.user.id, url);
         return { success: true, avatarUrl: url };
       }),
@@ -1366,9 +1369,9 @@ export const appRouter = router({
       .input(
         z
           .object({
-            limit: z.number().optional(),
-            offset: z.number().optional(),
-            searchQuery: z.string().optional(),
+            limit: z.number().int().min(1).max(100).optional(),
+            offset: z.number().int().nonnegative().max(100000).optional(),
+            searchQuery: z.string().max(256).optional(),
             category: newsCategorySchema.optional(),
             includeUnpublished: z.boolean().optional(),
           })
@@ -1378,7 +1381,7 @@ export const appRouter = router({
         const canSeeUnpublished =
           ctx.user?.role === "admin" ||
           validateAdminToken(
-            ctx.req.headers["x-admin-token"] as string | undefined
+            readAdminToken(ctx.req)
           );
         const articles = await db.getNewsArticles({
           limit: input?.limit ?? 50,
@@ -1396,7 +1399,7 @@ export const appRouter = router({
           db.getNewsArticles({ includeUnpublished: true, limit: input?.limit ?? 100, offset: input?.offset ?? 0 }),
           db.getBreakingNewsArticleId(),
         ]);
-        return articles.map(article => ({ ...article, isBreaking: article.id === breakingId && article.status === "published" && article.isPublished }));
+        return articles.map(article => ({ ...article, content: sanitizeNewsHtml(article.content), isBreaking: article.id === breakingId && article.status === "published" && article.isPublished }));
       }),
     getFeatured: publicProcedure.query(async () => {
       const article = await db.getFeaturedNewsArticle();
@@ -1418,14 +1421,14 @@ export const appRouter = router({
         const canSeeUnpublished =
           ctx.user?.role === "admin" ||
           validateAdminToken(
-            ctx.req.headers["x-admin-token"] as string | undefined
+            readAdminToken(ctx.req)
           );
         const includeUnpublished = Boolean(input.includeUnpublished && canSeeUnpublished);
         const article = await db.getNewsArticleById(input.id, includeUnpublished);
         if (!article) return null;
         if (includeUnpublished) {
           const { viewCount: _privateViewCount, ...editorialFields } = article;
-          return editorialFields;
+          return { ...editorialFields, content: sanitizeNewsHtml(editorialFields.content) };
         }
         return publicNewsArticle(article);
       }),
@@ -1460,7 +1463,7 @@ export const appRouter = router({
         .input(z.object({ id: z.number().int().positive() }))
         .mutation(async ({ input, ctx }) => {
           const isStaff = ctx.user?.role === "admin" || ctx.user?.role === "moderator" ||
-            validateAdminToken(ctx.req.headers["x-admin-token"] as string | undefined);
+            validateAdminToken(readAdminToken(ctx.req));
           if (!ctx.user && !isStaff) throw new TRPCError({ code: "UNAUTHORIZED" });
           const comment = await db.getNewsCommentById(input.id);
           if (!comment) throw new TRPCError({ code: "NOT_FOUND", message: "Comment not found" });
@@ -1476,11 +1479,11 @@ export const appRouter = router({
     create: dashboardProcedure
       .input(
         z.object({
-          title: z.string().min(1),
+          title: z.string().min(1).max(256),
           subtitle: z.string().optional(),
-          content: z.string(),
-          excerpt: z.string().optional(),
-          coverImageUrl: z.string().optional(),
+          content: z.string().max(250000),
+          excerpt: z.string().max(3000).optional(),
+          coverImageUrl: z.string().max(2048).optional(),
           attributions: z.string().optional(),
           category: newsCategorySchema.optional(),
           tags: newsTagsSchema,
@@ -1499,7 +1502,7 @@ export const appRouter = router({
         const articleId = await db.createNewsArticle({
           title: input.title,
           subtitle: input.subtitle?.trim() || null,
-          content: input.content,
+          content: sanitizeNewsHtml(input.content),
           excerpt: input.excerpt || null,
           coverImageUrl: input.coverImageUrl || null,
           attributions: input.attributions?.trim() || null,
@@ -1544,11 +1547,11 @@ export const appRouter = router({
       .input(
         z.object({
           id: z.number().int().positive(),
-          title: z.string().min(1),
+          title: z.string().min(1).max(256),
           subtitle: z.string().optional(),
-          content: z.string(),
-          excerpt: z.string().optional(),
-          coverImageUrl: z.string().optional(),
+          content: z.string().max(250000),
+          excerpt: z.string().max(3000).optional(),
+          coverImageUrl: z.string().max(2048).optional(),
           attributions: z.string().optional(),
           category: newsCategorySchema.optional(),
           tags: newsTagsSchema,
@@ -1571,7 +1574,7 @@ export const appRouter = router({
         await db.updateNewsArticle(input.id, {
           title: input.title,
           subtitle: input.subtitle?.trim() || null,
-          content: input.content,
+          content: sanitizeNewsHtml(input.content),
           excerpt: input.excerpt || null,
           coverImageUrl: input.coverImageUrl || null,
           attributions: input.attributions?.trim() || null,
@@ -1715,9 +1718,9 @@ export const appRouter = router({
       .input(
         z
           .object({
-            limit: z.number().optional(),
-            offset: z.number().optional(),
-            searchQuery: z.string().optional(),
+            limit: z.number().int().min(1).max(100).optional(),
+            offset: z.number().int().nonnegative().max(100000).optional(),
+            searchQuery: z.string().max(256).optional(),
             sortBy: z.enum(["newest", "oldest", "mostViewed"]).optional(),
           })
           .optional()
@@ -1745,7 +1748,7 @@ export const appRouter = router({
             message: "This draft is not accessible",
           });
         }
-        return article;
+        return { ...article, content: sanitizeNewsHtml(article.content), coverImageUrl: safeNewsUrl(article.coverImageUrl, true) ?? null };
       }),
     incrementView: publicProcedure
       .input(z.object({ id: z.number() }))
@@ -1761,10 +1764,10 @@ export const appRouter = router({
     create: protectedProcedure
       .input(
         z.object({
-          title: z.string().min(1),
-          content: z.string().min(1),
-          excerpt: z.string().optional(),
-          coverImageUrl: z.string().optional(),
+          title: z.string().min(1).max(256),
+          content: z.string().min(1).max(250000),
+          excerpt: z.string().max(3000).optional(),
+          coverImageUrl: z.string().max(2048).optional(),
           isPublished: z.boolean().optional().default(false),
           turnstileToken: turnstileTokenSchema,
         })
@@ -1796,9 +1799,9 @@ export const appRouter = router({
 
         const articleId = await db.createArticle(
           input.title,
-          input.content,
+          sanitizeNewsHtml(input.content),
           input.excerpt || null,
-          input.coverImageUrl || null,
+          safeNewsUrl(input.coverImageUrl, true) ?? null,
           ctx.user.id
         );
         if (!articleId) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
@@ -1811,16 +1814,17 @@ export const appRouter = router({
       .input(
         z.object({
           id: z.number(),
-          title: z.string().min(1),
-          content: z.string().min(1),
-          excerpt: z.string().optional(),
-          coverImageUrl: z.string().optional(),
+          title: z.string().min(1).max(256),
+          content: z.string().min(1).max(250000),
+          excerpt: z.string().max(3000).optional(),
+          coverImageUrl: z.string().max(2048).optional(),
           turnstileToken: turnstileTokenSchema,
         })
       )
       .mutation(async ({ input, ctx }) => {
         await verifyTurnstileToken(ctx, input.turnstileToken, "article_update");
 
+        if (await db.isUserMuted(ctx.user.id)) throw new TRPCError({ code: "FORBIDDEN", message: "Your account is muted." });
         const article = await db.getArticleById(input.id);
         if (!article) throw new TRPCError({ code: "NOT_FOUND" });
         if (article.authorId !== ctx.user.id && ctx.user.role !== "admin") {
@@ -1829,9 +1833,9 @@ export const appRouter = router({
         await db.updateArticle(
           input.id,
           input.title,
-          input.content,
+          sanitizeNewsHtml(input.content),
           input.excerpt || null,
-          input.coverImageUrl || null
+          safeNewsUrl(input.coverImageUrl, true) ?? null
         );
         return { success: true };
       }),
@@ -1846,9 +1850,7 @@ export const appRouter = router({
           });
         }
 
-        const authHeader = ctx.req.headers["x-admin-token"] as
-          | string
-          | undefined;
+        const authHeader = readAdminToken(ctx.req);
         const isDashboardAdmin = validateAdminToken(authHeader);
         const isOwner = ctx.user?.id === article.authorId;
         const isModerator =
@@ -1902,6 +1904,7 @@ export const appRouter = router({
     publishDraft: protectedProcedure
       .input(z.object({ id: z.number() }))
       .mutation(async ({ input, ctx }) => {
+        if (await db.isUserMuted(ctx.user.id)) throw new TRPCError({ code: "FORBIDDEN", message: "Your account is muted." });
         const article = await db.getArticleById(input.id);
         if (!article) throw new TRPCError({ code: "NOT_FOUND" });
         if (article.authorId !== ctx.user.id && ctx.user.role !== "admin") {
@@ -1918,12 +1921,14 @@ export const appRouter = router({
     listByArticle: publicProcedure
       .input(z.object({ articleId: z.number() }))
       .query(async ({ input }) => {
+        const article = await db.getArticleById(input.articleId);
+        if (!article?.isPublished) return [];
         return db.getCommentsByArticle(input.articleId);
       }),
     create: protectedProcedure
       .input(
         z.object({
-          content: z.string().min(1),
+          content: z.string().trim().min(1).max(3000),
           articleId: z.number(),
           turnstileToken: turnstileTokenSchema,
         })
@@ -1940,7 +1945,7 @@ export const appRouter = router({
         }
         await checkSpamAndAutoMute(ctx.user, "comment");
         const article = await db.getArticleById(input.articleId);
-        if (!article) {
+        if (!article?.isPublished) {
           throw new TRPCError({
             code: "NOT_FOUND",
             message: "Article not found",
@@ -2004,9 +2009,7 @@ export const appRouter = router({
           });
         }
 
-        const authHeader = ctx.req.headers["x-admin-token"] as
-          | string
-          | undefined;
+        const authHeader = readAdminToken(ctx.req);
         const isDashboardAdmin = validateAdminToken(authHeader);
         const isOwner = ctx.user?.id === comment.authorId;
         const isStaff =
@@ -2064,20 +2067,23 @@ export const appRouter = router({
   // ─── Upload (for article images) ─────────────────────────────────────────
 
   upload: router({
-    image: protectedProcedure
-      .input(
-        z.object({
-          imageBase64: z.string(),
-          mimeType: z.string(),
-          filename: z.string().optional(),
-          folder: z.enum(["articles", "news"]).optional().default("articles"),
-        })
-      )
+    image: publicProcedure
+      .input(z.object({
+        imageBase64: z.string().max(MAX_IMAGE_BASE64),
+        mimeType: z.string().max(64),
+        filename: z.string().max(255).optional(),
+        folder: z.enum(["articles", "news"]).optional().default("articles"),
+      }))
       .mutation(async ({ input, ctx }) => {
-        const buffer = Buffer.from(input.imageBase64, "base64");
-        const ext = input.mimeType.split("/")[1] || "png";
-        const key = `${input.folder}/${ctx.user.id}-${Date.now()}.${ext}`;
-        const { url } = await storagePut(key, buffer, input.mimeType);
+        const dashboard = getAdminSessionByToken(readAdminToken(ctx.req));
+        const isAdmin = ctx.user?.role === "admin" || Boolean(dashboard);
+        if (!ctx.user && !dashboard) throw new TRPCError({ code: "UNAUTHORIZED" });
+        if (input.folder === "news" && !isAdmin) throw new TRPCError({ code: "FORBIDDEN" });
+        if (ctx.user && !isAdmin && await db.isUserMuted(ctx.user.id)) throw new TRPCError({ code: "FORBIDDEN" });
+        const actor = dashboard ? `admin:${dashboard.username}` : `user:${ctx.user!.id}`;
+        enforceUploadQuota(actor, isAdmin ? 100 : 30);
+        const buffer = await safeImage(input.imageBase64, input.mimeType, 2400);
+        const { url } = await storagePut(`${input.folder}/${crypto.randomUUID()}.webp`, buffer, "image/webp");
         return { success: true, url };
       }),
   }),
@@ -2115,10 +2121,10 @@ export const appRouter = router({
     submit: publicProcedure
       .input(
         z.object({
-          name: z.string().min(1),
-          email: z.string().email(),
-          subject: z.string().min(1),
-          message: z.string().min(1),
+          name: z.string().trim().min(1).max(100),
+          email: z.string().email().max(320),
+          subject: z.string().min(1).max(200),
+          message: z.string().min(1).max(10000),
           turnstileToken: turnstileTokenSchema,
         })
       )
@@ -2485,13 +2491,13 @@ export const appRouter = router({
     create: dashboardProcedure
       .input(
         z.object({
-          title: z.string().min(1),
-          pdfFile: z.string(),
-          filename: z.string(),
+          title: z.string().min(1).max(256),
+          pdfFile: z.string().max(42 * 1024 * 1024),
+          filename: z.string().max(255),
         })
       )
       .mutation(async ({ input, ctx }) => {
-        const buffer = Buffer.from(input.pdfFile, "base64");
+        const buffer = decodeUpload(input.pdfFile, 30 * 1024 * 1024);
 
         // Validate PDF magic bytes (%PDF-)
         if (

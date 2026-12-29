@@ -35,8 +35,19 @@ export default function Login() {
   const turnstileRef = useRef<TurnstileWidgetHandle | null>(null);
 
   const login = trpc.auth.login.useMutation({
-    onSuccess: async () => {
-      await utils.auth.me.invalidate();
+    onSuccess: async data => {
+      // Only report success once a new request authenticates using the cookie.
+      await utils.auth.me.cancel();
+      await utils.auth.me.invalidate(undefined, { refetchType: "none" });
+      try {
+        const session = await utils.auth.me.fetch();
+        if (!session || session.id !== data.user.id) throw new Error("Session not retained");
+      } catch {
+        utils.auth.me.setData(undefined, null);
+        turnstileRef.current?.reset();
+        toast.error("Your password was accepted, but the session could not be established. Try again after clearing RTSG site cookies.");
+        return;
+      }
       toast.success("Signed in successfully.");
       navigate(destination);
     },

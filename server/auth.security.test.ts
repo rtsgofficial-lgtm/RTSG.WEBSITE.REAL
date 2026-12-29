@@ -1,5 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SignJWT } from "jose";
+import express from "express";
+import { createExpressMiddleware } from "@trpc/server/adapters/express";
+import { createTRPCClient, httpLink } from "@trpc/client";
+import superjson from "superjson";
+import { createServer } from "node:http";
+import { createContext } from "./_core/context";
+import { createRpcGuard, installSecurityHeaders } from "./_core/httpSecurity";
+import type { AppRouter } from "./routers";
 import { COOKIE_NAME } from "../shared/const";
 import type { TrpcContext } from "./_core/context";
 import { appRouter } from "./routers";
@@ -121,6 +129,65 @@ describe("credential-bound sessions", () => {
     await expect(caller.auth.login({ ...request, password: "verified-password" })).resolves.toMatchObject({ success: true });
     expect(cookie).toHaveBeenCalledTimes(1);
     expect(verifyAccountPassword("wrong-password", newHash)).toBe(false);
+  });
+  it("authenticates the very cookie issued by successful login despite a stale old cookie", async () => {
+    mock.getUserCredentialByEmail.mockResolvedValue({ userId: user.id, email: user.email, passwordHash: newHash });
+    mock.getUserCredentialByUserId.mockResolvedValue({ userId: user.id, email: user.email, passwordHash: newHash });
+    const { caller, cookie } = createCaller();
+    await caller.auth.login({ ...request, password: "verified-password" });
+    const [name, value, options] = cookie.mock.calls[0];
+    expect(name).toBe(COOKIE_NAME);
+    expect(options).toMatchObject({ httpOnly: true, secure: true, domain: undefined });
+    const req = { headers: { cookie: `app_session_id=stale; ${name}=${value}` } } as TrpcContext["req"];
+    expect(await sdk.authenticateRequest(req)).toEqual(user);
+  });
+  it("round-trips a successful login through the real HTTP RPC guard and auth.me", async () => {
+    mock.getUserCredentialByEmail.mockResolvedValue({ userId: user.id, email: user.email, passwordHash: newHash });
+    mock.getUserCredentialByUserId.mockResolvedValue({ userId: user.id, email: user.email, passwordHash: newHash });
+    const app = express();
+    installSecurityHeaders(app);
+    app.use("/api/trpc", createRpcGuard(() => false), createExpressMiddleware({ router: appRouter, createContext }));
+    const server = createServer(app);
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    try {
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Test server unavailable");
+      let cookie = "app_session_id=stale";
+      let lastSetCookie = "";
+      let cacheControl = "";
+      const client = createTRPCClient<AppRouter>({
+        links: [httpLink({
+          url: `http://127.0.0.1:${address.port}/api/trpc`,
+          transformer: superjson,
+          fetch: async (input, init) => {
+            const headers = new Headers(init?.headers);
+            headers.set("origin", "https://rtsg.org");
+            headers.set("x-forwarded-proto", "https");
+            headers.set("cookie", cookie);
+            const response = await fetch(input, { ...init, headers });
+            cacheControl = response.headers.get("cache-control") ?? "";
+            const setCookie = response.headers.get("set-cookie");
+            if (setCookie) {
+              lastSetCookie = setCookie;
+              cookie += `; ${setCookie.split(";")[0]}`;
+            }
+            return response;
+          },
+        })],
+      });
+      expect(await client.auth.login.mutate({ ...request, password: "verified-password" })).toMatchObject({ success: true });
+      expect(lastSetCookie).toContain("HttpOnly");
+      expect(lastSetCookie).toContain("Secure");
+      expect(lastSetCookie).not.toMatch(/Domain=/i);
+      expect(await client.auth.me.query()).toMatchObject({ id: user.id, email: user.email });
+      expect(cacheControl).toBe("private, no-store");
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
   });
   it("invalidates old signed cookies and revokes every session after password replacement", async () => {
     const old = await new SignJWT({ openId: user.openId, name: user.name })

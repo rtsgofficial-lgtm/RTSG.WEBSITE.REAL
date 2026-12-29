@@ -130,7 +130,7 @@ export function registerArchiveStorage(app: Express) {
         res.status(403).json({ error: "Archive operator access required" });
       }
     },
-    express.raw({ type: "application/octet-stream", limit: maxUploadBytes() }),
+    express.raw({ type: "application/octet-stream", limit: maxUploadBytes(), inflate: false }),
     async (req, res) => {
       try {
         if (!Buffer.isBuffer(req.body)) {
