@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { trpc } from "@/lib/trpc";
 import { ArrowLeft, Lock } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useLocation } from "wouter";
 
@@ -11,9 +11,16 @@ export default function ResetPassword() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [isComplete, setIsComplete] = useState(false);
 
-  const token = useMemo(() => {
+  const [token] = useState(() => {
     if (typeof window === "undefined") return "";
-    return new URLSearchParams(window.location.search).get("token") || "";
+    return new URLSearchParams(window.location.hash.slice(1)).get("token") ||
+      new URLSearchParams(window.location.search).get("token") || "";
+  });
+  useEffect(() => {
+    // Keep the token in memory only; remove it from the visible URL and history.
+    if (window.location.hash || new URLSearchParams(window.location.search).has("token")) {
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+    }
   }, []);
 
   const confirmReset = trpc.auth.confirmPasswordReset.useMutation({
@@ -52,7 +59,7 @@ export default function ResetPassword() {
             <Lock className="w-7 h-7 text-primary" />
           </div>
 
-          <h1 className="text-xl font-bold text-foreground">Reset Password</h1>
+          <h1 className="text-xl font-bold text-foreground">Set Your Password</h1>
 
           <p className="text-sm text-muted-foreground mt-1">
             Choose a new password for your RTSG account.
@@ -66,7 +73,7 @@ export default function ResetPassword() {
         ) : isComplete ? (
           <div className="space-y-5">
             <div className="rounded-xl border border-white/10 bg-white/5 p-4 text-sm text-muted-foreground">
-              Your password has been updated.
+              Your email has been verified and your password has been set. Previous sessions have been signed out.
             </div>
             <Button
               type="button"
@@ -90,6 +97,8 @@ export default function ResetPassword() {
                   onChange={(e) => setPassword(e.target.value)}
                   required
                   minLength={8}
+                  maxLength={1024}
+                  autoComplete="new-password"
                   className="w-full pl-10 pr-4 py-3 rounded-xl bg-white/5 border border-white/10 text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary/50 focus:ring-1 focus:ring-primary/30 transition-all"
                   placeholder="••••••••"
                 />
@@ -108,6 +117,8 @@ export default function ResetPassword() {
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   required
                   minLength={8}
+                  maxLength={1024}
+                  autoComplete="new-password"
                   className="w-full pl-10 pr-4 py-3 rounded-xl bg-white/5 border border-white/10 text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary/50 focus:ring-1 focus:ring-primary/30 transition-all"
                   placeholder="••••••••"
                 />

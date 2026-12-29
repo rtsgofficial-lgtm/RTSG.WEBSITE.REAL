@@ -6,6 +6,8 @@ import { SignJWT, jwtVerify } from "jose";
 import type { User } from "../../drizzle/schema";
 import * as db from "../db";
 import { ENV } from "./env";
+import { credentialSessionProof, isVerifiedPasswordHash } from "./accountSecurity";
+import { timingSafeEqual } from "node:crypto";
 
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0;
@@ -13,6 +15,7 @@ const isNonEmptyString = (value: unknown): value is string =>
 export type SessionPayload = {
   openId: string;
   name: string;
+  credentialProof: string;
 };
 
 class LocalAuthService {
@@ -37,12 +40,14 @@ class LocalAuthService {
 
   async createSessionToken(
     openId: string,
-    options: { expiresInMs?: number; name?: string } = {}
+    options: { expiresInMs?: number; name?: string; passwordHash: string }
   ): Promise<string> {
+    if (!isVerifiedPasswordHash(options.passwordHash)) throw new Error("Email verification required");
     return this.signSession(
       {
         openId,
         name: options.name || "",
+        credentialProof: credentialSessionProof(ENV.cookieSecret, openId, options.passwordHash),
       },
       options
     );
@@ -60,6 +65,8 @@ class LocalAuthService {
     return new SignJWT({
       openId: payload.openId,
       name: payload.name,
+      credentialProof: payload.credentialProof,
+      sessionVersion: 2,
     })
       .setProtectedHeader({ alg: "HS256", typ: "JWT" })
       .setExpirationTime(expirationSeconds)
@@ -68,7 +75,7 @@ class LocalAuthService {
 
   async verifySession(
     cookieValue: string | undefined | null
-  ): Promise<{ openId: string; name: string } | null> {
+  ): Promise<SessionPayload | null> {
     if (!cookieValue) {
       return null;
     }
@@ -80,15 +87,17 @@ class LocalAuthService {
         algorithms: ["HS256"],
       });
 
-      const { openId, name } = payload as Record<string, unknown>;
+      const { openId, name, credentialProof, sessionVersion } = payload as Record<string, unknown>;
 
-      if (!isNonEmptyString(openId)) {
+      if (sessionVersion !== 2 || !isNonEmptyString(openId) ||
+        typeof credentialProof !== "string" || !/^[0-9a-f]{64}$/.test(credentialProof)) {
         return null;
       }
 
       return {
         openId,
         name: typeof name === "string" ? name : "",
+        credentialProof,
       };
     } catch {
       return null;
@@ -110,6 +119,15 @@ class LocalAuthService {
       throw ForbiddenError("User not found");
     }
 
+    const credential = await db.getUserCredentialByUserId(user.id);
+    if (!credential || !user.email || credential.email.trim().toLowerCase() !== user.email.trim().toLowerCase() ||
+      !isVerifiedPasswordHash(credential.passwordHash)) {
+      throw ForbiddenError("Email verification required");
+    }
+    const expected = credentialSessionProof(ENV.cookieSecret, user.openId, credential.passwordHash);
+    if (!timingSafeEqual(Buffer.from(expected, "hex"), Buffer.from(session.credentialProof, "hex"))) {
+      throw ForbiddenError("Session expired");
+    }
     await db.updateUserLastSignedIn(user.id);
 
     return user;

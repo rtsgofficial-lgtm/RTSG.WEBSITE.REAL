@@ -1,4 +1,5 @@
 import { Resend } from "resend";
+import { createHash } from "node:crypto";
 import { ENV } from "./env";
 import type { SHOP_PRODUCTS } from "./shopCatalog";
 
@@ -29,7 +30,12 @@ type ContactNotificationInput = {
 type PasswordResetInput = {
   email: string;
   resetUrl: string;
+  setup?: boolean;
 };
+
+export function isAccountEmailConfigured() {
+  return Boolean(ENV.resendApiKey.trim() && ENV.resendApiKey.trim() !== RESEND_PLACEHOLDER);
+}
 
 function getResendClient() {
   const apiKey = ENV.resendApiKey.trim();
@@ -306,21 +312,23 @@ export async function sendContactNotificationEmail(input: ContactNotificationInp
 }
 
 export async function sendPasswordResetEmail(input: PasswordResetInput) {
-  const resend = getResendClient();
+  if (!isAccountEmailConfigured()) throw new Error("Account email not configured");
   const resetUrl = escapeHtml(input.resetUrl);
+  const heading = input.setup ? "Verify your email and set your password" : "Reset your password";
+  const description = input.setup ? "Complete your RTSG signup by confirming your email address and choosing a password." : "We received a request to reset the password for your RTSG account.";
 
-  const { data, error } = await resend.emails.send({
-    from: "RTSG <store@rtsg.org>",
-    replyTo: STORE_REPLY_TO_ADDRESS,
+  const payload = {
+    from: ENV.authEmailFrom,
+    reply_to: STORE_REPLY_TO_ADDRESS,
     to: input.email,
-    subject: "Reset your RTSG password",
+    subject: input.setup ? "Verify your RTSG email" : "Reset your RTSG password",
     html: `
       <!DOCTYPE html>
       <html lang="en">
         <head>
           <meta charset="UTF-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-          <title>Reset your RTSG password</title>
+          <title>${heading}</title>
           <style>
             @media only screen and (max-width: 600px) {
               .main-container {
@@ -346,7 +354,7 @@ export async function sendPasswordResetEmail(input: PasswordResetInput) {
         </head>
         <body style="margin:0; padding:0; background-color:#050505; color:#ffffff; font-family:Arial, Helvetica, sans-serif;">
           <div style="display:none; max-height:0; overflow:hidden; opacity:0; color:transparent; font-size:1px; line-height:1px;">
-            Use this secure link to reset your RTSG password. It expires in 30 minutes.
+            Use this secure link to set your RTSG password. It expires in 30 minutes.
           </div>
 
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#050505; margin:0; padding:0;">
@@ -367,15 +375,15 @@ export async function sendPasswordResetEmail(input: PasswordResetInput) {
                   <tr>
                     <td class="content-padding" style="padding:36px 32px 34px 32px;">
                       <div style="display:inline-block; margin-bottom:16px; padding:6px 11px; border:1px solid rgba(255,43,43,0.38); border-radius:999px; background-color:rgba(255,43,43,0.10); color:#ff4a4a; font-size:12px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase;">
-                        Password Reset
+                        Account security
                       </div>
 
                       <h1 class="headline" style="margin:0 0 18px 0; font-size:32px; line-height:1.15; color:#ffffff; font-weight:800;">
-                        Reset your password
+                        ${heading}
                       </h1>
 
                       <p style="margin:0 0 18px 0; color:rgba(255,255,255,0.84); font-size:16px; line-height:1.7;">
-                        We received a request to reset the password for your RTSG account.
+                        ${description}
                       </p>
 
                       <p style="margin:0 0 24px 0; color:rgba(255,255,255,0.84); font-size:16px; line-height:1.7;">
@@ -386,7 +394,7 @@ export async function sendPasswordResetEmail(input: PasswordResetInput) {
                         <tr>
                           <td>
                             <a href="${resetUrl}" class="button" style="display:inline-block; padding:14px 24px; border-radius:12px; background:linear-gradient(135deg, #ff2b2b, #9f0000); color:#ffffff; font-size:15px; font-weight:700; text-decoration:none; box-shadow:0 12px 30px rgba(255,43,43,0.22);">
-                              Reset Password
+                              ${input.setup ? "Verify email & set password" : "Reset Password"}
                             </a>
                           </td>
                         </tr>
@@ -402,7 +410,7 @@ export async function sendPasswordResetEmail(input: PasswordResetInput) {
                   <tr>
                     <td class="content-padding" style="padding:24px 32px 30px 32px; border-top:1px solid rgba(255,255,255,0.12); color:rgba(255,255,255,0.54); font-size:12px; line-height:1.6;">
                       <div style="margin-bottom:10px;">
-                        You are receiving this email because a password reset was requested for an RTSG account.
+                        You are receiving this email because account setup or recovery was requested for this address.
                       </div>
 
                       <div>
@@ -419,20 +427,35 @@ export async function sendPasswordResetEmail(input: PasswordResetInput) {
       </html>
     `,
     text: [
-      "Reset your RTSG password",
+      heading,
       "",
-      "We received a request to reset the password for your RTSG account.",
+      description,
       "This secure link expires in 30 minutes.",
       "",
       input.resetUrl,
       "",
       "If you did not request this, you can ignore this email.",
     ].join("\n"),
+  };
+
+  // Use the provider's verified endpoint directly for transactional security
+  // mail, with an explicit deadline, response check and per-link idempotency.
+  const response = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${ENV.resendApiKey.trim()}`,
+      "Content-Type": "application/json",
+      "Idempotency-Key": `rtsg-account-${createHash("sha256").update(input.resetUrl).digest("hex")}`,
+    },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(12_000),
+    redirect: "error",
   });
-
-  if (error) {
-    throw new Error(error.message);
+  const data = await response.json().catch(() => null) as { id?: string; name?: string } | null;
+  if (!response.ok || typeof data?.id !== "string") {
+    const reason = typeof data?.name === "string" && /^[a-z_]{1,64}$/.test(data.name)
+      ? data.name : "no_message_id";
+    throw new Error(`Resend account email rejected (${reason}, ${response.status})`);
   }
-
-  return data;
+  return { id: data.id };
 }

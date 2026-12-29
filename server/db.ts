@@ -1,5 +1,5 @@
 import { ABOUT_EDITORIAL_SLUG } from "../shared/aboutIntro";
-import { eq, desc, and, sql, or, like, asc, inArray, gte, lte } from "drizzle-orm";
+import { eq, desc, and, sql, or, like, asc, inArray, gte, lte, isNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import {
   InsertUser,
@@ -24,6 +24,7 @@ import {
   pdfResources,
 } from "../drizzle/schema";
 import { ENV } from "./_core/env";
+import { createHash } from "node:crypto";
 
 let _db: ReturnType<typeof drizzle> | null = null;
 
@@ -355,45 +356,56 @@ function normalizeAdminUsername(username: string) {
   return username.trim().toLowerCase();
 }
 
-export async function getUserByEmail(email: string) {
+// Existing installations include legacy user rows without local credentials.
+// Never pick a single arbitrary row when a mailbox maps to multiple accounts.
+export async function getRecoverableUserByEmail(email: string) {
   const database = await getDb();
-  if (!database) return null;
-
+  if (!database) throw new Error("Database not available");
   const normalizedEmail = normalizeEmail(email);
-
-  const result = await database
-    .select(coreUserSelect)
-    .from(users)
-    .where(eq(users.email, normalizedEmail))
-    .limit(1);
-
-  return result[0] ?? null;
+  const matches = await database.select(coreUserSelect).from(users)
+    .where(sql`LOWER(TRIM(${users.email})) = ${normalizedEmail}`)
+    .limit(2);
+  if (matches.length !== 1 || normalizeEmail(matches[0].email || "") !== normalizedEmail) return null;
+  const user = matches[0];
+  const credentials = await database.select().from(userCredentials)
+    .where(or(eq(userCredentials.userId, user.id), eq(userCredentials.email, normalizedEmail)));
+  if (credentials.some(c => c.userId !== user.id || normalizeEmail(c.email) !== normalizedEmail)) return null;
+  return user;
 }
 
-export async function createLocalUser(input: { name: string; email: string }) {
+// Registration can reserve an entirely new identity, but MUST NOT ever return
+// an existing user or attach a credential. The mailbox owner sets the password
+// through an emailed, single-use token. Deterministic, length-safe openIds also
+// protect simultaneous signups (the database has a unique openId constraint).
+export async function reserveNewAccount(input: { name: string; email: string }) {
   const database = await getDb();
-  if (!database) {
-    throw new Error("Database not available");
-  }
-
+  if (!database) throw new Error("Database not available");
   const email = normalizeEmail(input.email);
-  const openId = `email:${email}`;
-
-  await database.insert(users).values({
-    openId,
-    name: input.name,
-    email,
-    loginMethod: "email",
-    lastSignedIn: new Date(),
-  });
-
-  const user = await getUserByOpenId(openId);
-
-  if (!user) {
-    throw new Error("Failed to create local user");
+  const openId = `email:${createHash("sha256").update(email).digest("hex").slice(0, 58)}`;
+  try {
+    return await database.transaction(async tx => {
+      const existing = await tx.select({ id: users.id }).from(users)
+        .where(sql`LOWER(TRIM(${users.email})) = ${email}`).limit(1).for("update");
+      if (existing.length) return null;
+      const credentials = await tx.select({ id: userCredentials.id }).from(userCredentials)
+        .where(eq(userCredentials.email, email)).limit(1).for("update");
+      if (credentials.length) return null;
+      await tx.insert(users).values({
+        openId, email, name: input.name, loginMethod: "email-pending", role: "user",
+      });
+      const [created] = await tx.select(coreUserSelect).from(users).where(eq(users.openId, openId)).limit(1);
+      if (!created) throw new Error("Account creation failed");
+      return created;
+    });
+  } catch (error) {
+    // A competing registration may have won the unique-key race.
+    let cause: unknown = error;
+    while (cause && typeof cause === "object") {
+      if ((cause as { code?: string }).code === "ER_DUP_ENTRY") return null;
+      cause = (cause as { cause?: unknown }).cause;
+    }
+    throw error;
   }
-
-  return user;
 }
 
 export async function updateUserLastSignedIn(userId: number) {
@@ -418,39 +430,16 @@ export async function getUserCredentialByEmail(email: string) {
     .where(eq(userCredentials.email, normalizedEmail))
     .limit(1);
 
-  return result[0] ?? null;
+  const credential = result[0];
+  return credential && normalizeEmail(credential.email) === normalizedEmail ? credential : null;
 }
 
-export async function createUserCredential(input: {
-  userId: number;
-  email: string;
-  passwordHash: string;
-}) {
+export async function getUserCredentialByUserId(userId: number) {
   const database = await getDb();
-  if (!database) {
-    throw new Error("Database not available");
-  }
-
-  await database.insert(userCredentials).values({
-    userId: input.userId,
-    email: normalizeEmail(input.email),
-    passwordHash: input.passwordHash,
-  });
-}
-
-export async function updateUserCredentialPassword(
-  userId: number,
-  passwordHash: string
-) {
-  const database = await getDb();
-  if (!database) {
-    throw new Error("Database not available");
-  }
-
-  await database
-    .update(userCredentials)
-    .set({ passwordHash })
-    .where(eq(userCredentials.userId, userId));
+  if (!database) return null;
+  const [credential] = await database.select().from(userCredentials)
+    .where(eq(userCredentials.userId,userId)).limit(1);
+  return credential ?? null;
 }
 
 export async function getLoginRateLimit(email: string) {
@@ -466,55 +455,24 @@ export async function getLoginRateLimit(email: string) {
   return result[0] ?? null;
 }
 
-export async function recordFailedLoginAttempt(
-  email: string,
-  maxAttempts: number,
-  lockoutMs: number
-) {
+export async function recordFailedLoginAttempt(email: string, maxAttempts: number, lockoutMs: number) {
   const database = await getDb();
-  if (!database) return null;
-
+  if (!database) throw new Error("Database not available");
   const normalizedEmail = normalizeEmail(email);
-  const existing = await getLoginRateLimit(normalizedEmail);
-  const now = new Date();
-  const existingLock = existing?.lockedUntil;
-
-  if (existingLock && existingLock.getTime() > now.getTime()) {
-    return existing;
-  }
-
-  const nextFailedAttemptCount = (existing?.failedAttemptCount ?? 0) + 1;
-  const lockedUntil =
-    nextFailedAttemptCount >= maxAttempts
-      ? new Date(now.getTime() + lockoutMs)
-      : null;
-
-  if (existing) {
-    await database
-      .update(loginRateLimits)
-      .set({
-        failedAttemptCount: nextFailedAttemptCount,
-        lockedUntil,
-        lastFailedAt: now,
-      })
+  return database.transaction(async tx => {
+    const now = new Date();
+    await tx.insert(loginRateLimits).values({ email: normalizedEmail, failedAttemptCount: 0 })
+      .onDuplicateKeyUpdate({ set: { email: sql`${loginRateLimits.email}` } });
+    const [existing] = await tx.select().from(loginRateLimits)
+      .where(eq(loginRateLimits.email, normalizedEmail)).limit(1).for("update");
+    if (!existing) throw new Error("Login rate limit unavailable");
+    if (existing.lockedUntil && existing.lockedUntil.getTime() > now.getTime()) return existing;
+    const nextFailedAttemptCount = (existing.lockedUntil ? 0 : existing.failedAttemptCount) + 1;
+    const lockedUntil = nextFailedAttemptCount >= maxAttempts ? new Date(now.getTime() + lockoutMs) : null;
+    await tx.update(loginRateLimits).set({ failedAttemptCount: nextFailedAttemptCount, lockedUntil, lastFailedAt: now })
       .where(eq(loginRateLimits.email, normalizedEmail));
-  } else {
-    await database.insert(loginRateLimits).values({
-      email: normalizedEmail,
-      failedAttemptCount: nextFailedAttemptCount,
-      lockedUntil,
-      lastFailedAt: now,
-    });
-  }
-
-  return {
-    id: existing?.id ?? 0,
-    email: normalizedEmail,
-    failedAttemptCount: nextFailedAttemptCount,
-    lockedUntil,
-    lastFailedAt: now,
-    updatedAt: now,
-  };
+    return { ...existing, failedAttemptCount: nextFailedAttemptCount, lockedUntil, lastFailedAt: now, updatedAt: now };
+  });
 }
 
 export async function clearLoginFailures(email: string) {
@@ -621,60 +579,29 @@ export async function clearAdminLoginFailures(username: string) {
 }
 
 export async function shouldAllowPasswordResetRequest(
-  email: string,
-  maxRequests: number,
-  windowMs: number
+  email: string, maxRequests: number, windowMs: number
 ) {
   const database = await getDb();
-  if (!database) return false;
-
+  if (!database) throw new Error("Database not available");
   const normalizedEmail = normalizeEmail(email);
-  const now = new Date();
-  const result = await database
-    .select()
-    .from(passwordResetRateLimits)
-    .where(eq(passwordResetRateLimits.email, normalizedEmail))
-    .limit(1);
-
-  const existing = result[0];
-  const windowStartedAt = existing?.windowStartedAt;
-  const isInsideWindow = windowStartedAt
-    ? now.getTime() - windowStartedAt.getTime() <= windowMs
-    : false;
-
-  if (!existing || !isInsideWindow) {
-    if (existing) {
-      await database
-        .update(passwordResetRateLimits)
-        .set({
-          requestCount: 1,
-          windowStartedAt: now,
-          lastRequestedAt: now,
-        })
-        .where(eq(passwordResetRateLimits.email, normalizedEmail));
-    } else {
-      await database.insert(passwordResetRateLimits).values({
-        email: normalizedEmail,
-        requestCount: 1,
-        windowStartedAt: now,
-        lastRequestedAt: now,
-      });
-    }
-
-    return true;
-  }
-
-  const nextRequestCount = existing.requestCount + 1;
-
-  await database
-    .update(passwordResetRateLimits)
-    .set({
-      requestCount: nextRequestCount,
+  return database.transaction(async tx => {
+    const now = new Date();
+    // Establish the row, then lock it before checking/updating the quota.
+    await tx.insert(passwordResetRateLimits).values({
+      email: normalizedEmail, requestCount: 0, windowStartedAt: now,
+    }).onDuplicateKeyUpdate({ set: { email: sql`${passwordResetRateLimits.email}` } });
+    const [row] = await tx.select().from(passwordResetRateLimits)
+      .where(eq(passwordResetRateLimits.email, normalizedEmail)).limit(1).for("update");
+    if (!row) throw new Error("Recovery rate limit unavailable");
+    const inWindow = now.getTime() - row.windowStartedAt.getTime() < windowMs;
+    if (inWindow && row.requestCount >= maxRequests) return false;
+    await tx.update(passwordResetRateLimits).set({
+      requestCount: inWindow ? row.requestCount + 1 : 1,
+      windowStartedAt: inWindow ? row.windowStartedAt : now,
       lastRequestedAt: now,
-    })
-    .where(eq(passwordResetRateLimits.email, normalizedEmail));
-
-  return nextRequestCount <= maxRequests;
+    }).where(eq(passwordResetRateLimits.email, normalizedEmail));
+    return true;
+  });
 }
 
 export async function createPasswordResetToken(input: {
@@ -696,27 +623,54 @@ export async function createPasswordResetToken(input: {
   });
 }
 
-export async function getPasswordResetTokenByHash(tokenHash: string) {
+export async function invalidatePasswordResetToken(tokenHash: string) {
   const database = await getDb();
-  if (!database) return null;
-
-  const result = await database
-    .select()
-    .from(passwordResetTokens)
-    .where(eq(passwordResetTokens.tokenHash, tokenHash))
-    .limit(1);
-
-  return result[0] ?? null;
+  if (!database) throw new Error("Database not available");
+  await database.update(passwordResetTokens).set({ usedAt: new Date() })
+    .where(and(eq(passwordResetTokens.tokenHash, tokenHash), isNull(passwordResetTokens.usedAt)));
 }
 
-export async function markPasswordResetTokenUsed(tokenId: number) {
+// A verified recovery token is the ONLY route to establishing or replacing
+// a local password. Lock the account first so concurrent token confirmations
+// serialize, validate the binding again, consume all its old links, and update
+// the credential atomically. A mail-address collision fails closed.
+export async function completeVerifiedPasswordReset(tokenHash: string, makePasswordHash: () => string) {
   const database = await getDb();
-  if (!database) return;
+  if (!database) throw new Error("Database not available");
+  const [candidate] = await database.select({ userId: passwordResetTokens.userId, email: passwordResetTokens.email })
+    .from(passwordResetTokens).where(eq(passwordResetTokens.tokenHash, tokenHash)).limit(1);
+  if (!candidate) return false;
+  return database.transaction(async tx => {
+    const email = normalizeEmail(candidate.email);
+    const matches = await tx.select(coreUserSelect).from(users)
+      .where(sql`LOWER(TRIM(${users.email})) = ${email}`).limit(2).for("update");
+    if (matches.length !== 1) return false;
+    const [user] = matches;
+    if (user.id !== candidate.userId || !user.email || normalizeEmail(user.email) !== email) return false;
+    const [token] = await tx.select().from(passwordResetTokens)
+      .where(eq(passwordResetTokens.tokenHash, tokenHash)).limit(1).for("update");
+    const now = new Date();
+    if (!token || token.userId !== user.id || token.usedAt ||
+      token.expiresAt.getTime() <= now.getTime() || normalizeEmail(token.email) !== email) return false;
 
-  await database
-    .update(passwordResetTokens)
-    .set({ usedAt: new Date() })
-    .where(eq(passwordResetTokens.id, tokenId));
+    const credentials = await tx.select().from(userCredentials)
+      .where(or(eq(userCredentials.userId, user.id), eq(userCredentials.email, email))).for("update");
+    if (credentials.some(c => c.userId !== user.id || normalizeEmail(c.email) !== email)) return false;
+    const passwordHash = makePasswordHash();
+    if (credentials.length) {
+      await tx.update(userCredentials).set({ passwordHash }).where(eq(userCredentials.userId, user.id));
+    } else {
+      await tx.insert(userCredentials).values({ userId: user.id, email, passwordHash });
+    }
+    if (user.loginMethod === "email-pending") {
+      await tx.update(users).set({ loginMethod: "email" }).where(eq(users.id, user.id));
+    }
+    await tx.update(passwordResetTokens).set({ usedAt: now })
+      .where(and(eq(passwordResetTokens.userId, user.id), isNull(passwordResetTokens.usedAt)));
+    await tx.update(loginRateLimits).set({ failedAttemptCount: 0, lockedUntil: null, lastFailedAt: null })
+      .where(eq(loginRateLimits.email, email));
+    return true;
+  });
 }
 
 // ─── Admin Credentials ──────────────────────────────────────────────────────

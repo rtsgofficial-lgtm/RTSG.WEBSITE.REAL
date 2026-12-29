@@ -22,12 +22,13 @@ export default function ForgotPassword() {
         data.message ||
         "If an account exists for that email, a reset link will be sent shortly.";
       setSentMessage(message);
-      toast.success("Check your email for a reset link.");
+      toast.info("Check your inbox and spam folder.");
       turnstileRef.current?.reset();
     },
-    onError: () => {
+    onError: error => {
       turnstileRef.current?.reset();
-      toast.error("Something went wrong. Please try again in a moment.");
+      setSentMessage("");
+      toast.error(error.data?.code === "SERVICE_UNAVAILABLE" ? "Account email is temporarily unavailable. Please try again later." : "Something went wrong. Please try again in a moment.");
     },
   });
 
@@ -37,6 +38,7 @@ export default function ForgotPassword() {
       toast.error("Complete the security check before continuing.");
       return;
     }
+    setSentMessage("");
     requestReset.mutate({ email, turnstileToken });
   };
 
@@ -73,6 +75,8 @@ export default function ForgotPassword() {
               <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
               <input
                 type="email"
+                autoComplete="email"
+                maxLength={320}
                 value={email}
                 onChange={e => setEmail(e.target.value)}
                 required
@@ -98,9 +102,10 @@ export default function ForgotPassword() {
         </form>
 
         {sentMessage && (
-          <p className="mt-5 text-center text-sm leading-relaxed text-muted-foreground">
-            {sentMessage}
-          </p>
+          <div role="status" className="mt-5 space-y-2 text-center text-sm leading-relaxed text-muted-foreground">
+            <p>{sentMessage}</p>
+            <p>Check your spam folder. If needed, wait 30 minutes before requesting another link. If you still cannot access your account, contact RTSG support.</p>
+          </div>
         )}
       </div>
     </div>

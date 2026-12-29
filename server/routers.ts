@@ -21,6 +21,7 @@ import { z } from "zod";
 import * as db from "./db";
 import {
   sendContactNotificationEmail,
+  isAccountEmailConfigured,
   sendPasswordResetEmail,
   sendResendHelloWorldEmail,
 } from "./_core/resendEmail";
@@ -38,6 +39,7 @@ import {
 import { storagePut } from "./storage";
 import crypto from "crypto";
 import { ENV } from "./_core/env";
+import { hashVerifiedPassword, verifyAccountPassword, hashRecoveryToken } from "./_core/accountSecurity";
 import {
   CODEX_PUBLISHER_SCOPES,
   createCodexPublisherToken as createPublisherToken,
@@ -198,36 +200,54 @@ function normalizeEmail(email: string) {
   return email.trim().toLowerCase();
 }
 
-function hashLocalPassword(password: string): string {
-  const salt = crypto.randomBytes(16).toString("hex");
-  const hash = crypto.scryptSync(password, salt, 64).toString("hex");
-  return `scrypt:${salt}:${hash}`;
-}
-
-function verifyLocalPassword(password: string, storedHash: string): boolean {
-  const [scheme, salt, hash] = storedHash.split(":");
-
-  if (scheme !== "scrypt" || !salt || !hash) {
-    return false;
-  }
-
-  const expected = Buffer.from(hash, "hex");
-  const actual = crypto.scryptSync(password, salt, 64);
-
-  if (expected.length !== actual.length) {
-    return false;
-  }
-
-  return crypto.timingSafeEqual(expected, actual);
-}
-
-function hashResetToken(token: string): string {
-  return crypto.createHash("sha256").update(token).digest("hex");
-}
-
 function createPasswordResetUrl(token: string): string {
-  const baseUrl = process.env.PASSWORD_RESET_BASE_URL || ENV.siteUrl;
-  return `${baseUrl.replace(/\/+$/, "")}/reset-password?token=${encodeURIComponent(token)}`;
+  const baseUrl = process.env.PASSWORD_RESET_BASE_URL?.trim() || ENV.siteUrl;
+  const url = new URL("/reset-password", baseUrl);
+  if (ENV.isProduction && (url.protocol !== "https:" || !["rtsg.org", "www.rtsg.org", "news.rtsg.org"].includes(url.hostname))) {
+    throw new Error("Invalid account recovery origin");
+  }
+  // Fragments are not sent to the web server or its access logs.
+  url.hash = new URLSearchParams({ token }).toString();
+  return url.toString();
+}
+
+function assertAccountEmailAvailable() {
+  // Check configuration before looking up an account, so an outage cannot
+  // become an account-enumeration signal.
+  if (!isAccountEmailConfigured()) {
+    console.error("[Auth] Account email is not configured (RESEND_API / RESEND_API_KEY)");
+    throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "Account email is temporarily unavailable. Please try again later." });
+  }
+  try { createPasswordResetUrl("configuration-check"); }
+  catch {
+    console.error("[Auth] Invalid account recovery URL configuration");
+    throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "Account email is temporarily unavailable. Please try again later." });
+  }
+}
+
+async function issueAccountEmail(user: { id: number; email: string | null }, setup = false) {
+  if (!user.email) return;
+  const email = normalizeEmail(user.email);
+  const token = crypto.randomBytes(32).toString("base64url");
+  const tokenHash = hashRecoveryToken(token);
+  const resetUrl = createPasswordResetUrl(token);
+  await db.createPasswordResetToken({
+    userId: user.id, email, tokenHash,
+    expiresAt: new Date(Date.now() + PASSWORD_RESET_TOKEN_MS),
+  });
+  try {
+    const result = await sendPasswordResetEmail({ email, resetUrl, setup });
+    // Provider message ID allows delivery diagnosis without logging the recipient
+    // or raw reset token.
+    console.info("[Auth] Account email accepted by Resend", { messageId: result.id, setup });
+  } catch (error) {
+    // Do not revoke an older working link when this send fails.
+    await db.invalidatePasswordResetToken(tokenHash);
+    console.error("[Auth] Account email delivery failed", {
+      reason: error instanceof Error && /^Resend account email rejected \([a-z_]+, \d+\)$/.test(error.message)
+        ? error.message : "mail provider unavailable",
+    });
+  }
 }
 
 function formatLockoutMessage(lockedUntil: Date) {
@@ -377,11 +397,13 @@ async function verifyTurnstileToken(
 
 async function setSessionCookie(
   ctx: any,
-  user: NonNullable<Awaited<ReturnType<typeof db.getUserById>>>
+  user: NonNullable<Awaited<ReturnType<typeof db.getUserById>>>,
+  verifiedPasswordHash: string
 ) {
   const sessionToken = await import("./_core/sdk").then(({ sdk }) =>
     sdk.createSessionToken(user.openId, {
       name: user.name || "",
+      passwordHash: verifiedPasswordHash,
       expiresInMs: ONE_YEAR_MS,
     })
   );
@@ -870,54 +892,31 @@ export const appRouter = router({
 
   auth: router({
     register: publicProcedure
-      .input(
-        z.object({
-          name: z.string().min(1).max(100),
-          email: z.string().email(),
-          password: z.string().min(8),
-          turnstileToken: turnstileTokenSchema,
-        })
-      )
+      .input(z.object({
+        name: z.string().trim().min(1).max(100),
+        email: z.string().trim().email().max(320),
+        // Older clients may still submit a password. Never store or use it.
+        password: z.string().max(1024).optional(),
+        turnstileToken: turnstileTokenSchema,
+      }))
       .mutation(async ({ input, ctx }) => {
         await verifyTurnstileToken(ctx, input.turnstileToken, "register");
-
+        assertAccountEmailAvailable();
         const email = normalizeEmail(input.email);
-
-        const existingCredential = await db.getUserCredentialByEmail(email);
-
-        if (existingCredential) {
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: "An account with this email already exists",
-          });
+        const user = await db.reserveNewAccount({ name: input.name, email });
+        if (user && await db.shouldAllowPasswordResetRequest(email, PASSWORD_RESET_MAX_REQUESTS, PASSWORD_RESET_WINDOW_MS)) {
+          await issueAccountEmail(user, true);
         }
-
-        let user = await db.getUserByEmail(email);
-
-        if (!user) {
-          user = await db.createLocalUser({
-            name: input.name,
-            email,
-          });
-        }
-
-        await db.createUserCredential({
-          userId: user.id,
-          email,
-          passwordHash: hashLocalPassword(input.password),
-        });
-
-        await db.updateUserLastSignedIn(user.id);
-        await setSessionCookie(ctx, user);
-
-        return { success: true, user };
+        // Existing addresses are not modified and no cookie is issued. Use the
+        // same response for existing and new addresses to limit enumeration.
+        return { success: true, message: "If this address can be registered, a verification link will be sent. Already have an account? Use Forgot password to regain access." };
       }),
 
     login: publicProcedure
       .input(
         z.object({
-          email: z.string().email(),
-          password: z.string().min(1),
+          email: z.string().trim().email().max(320),
+          password: z.string().min(1).max(1024),
           turnstileToken: turnstileTokenSchema,
         })
       )
@@ -941,7 +940,8 @@ export const appRouter = router({
 
         if (
           !credential ||
-          !verifyLocalPassword(input.password, credential.passwordHash)
+          normalizeEmail(credential.email) !== email ||
+          !verifyAccountPassword(input.password, credential.passwordHash)
         ) {
           const failedAttempt = await db.recordFailedLoginAttempt(
             email,
@@ -961,13 +961,13 @@ export const appRouter = router({
 
           throw new TRPCError({
             code: "UNAUTHORIZED",
-            message: "Invalid email or password",
+            message: "Invalid email or password. If you haven’t verified your account yet, use Forgot password.",
           });
         }
 
         const user = await db.getUserById(credential.userId);
 
-        if (!user) {
+        if (!user || !user.email || normalizeEmail(user.email) !== email) {
           await db.recordFailedLoginAttempt(
             email,
             LOGIN_MAX_FAILED_ATTEMPTS,
@@ -975,100 +975,49 @@ export const appRouter = router({
           );
           throw new TRPCError({
             code: "UNAUTHORIZED",
-            message: "Invalid email or password",
+            message: "Invalid email or password. If you haven’t verified your account yet, use Forgot password.",
           });
         }
 
         await db.clearLoginFailures(email);
         await db.updateUserLastSignedIn(user.id);
-        await setSessionCookie(ctx, user);
+        await setSessionCookie(ctx, user, credential.passwordHash);
 
         return { success: true, user };
       }),
 
     requestPasswordReset: publicProcedure
-      .input(
-        z.object({
-          email: z.string().email(),
-          turnstileToken: turnstileTokenSchema,
-        })
-      )
+      .input(z.object({
+        email: z.string().trim().email().max(320),
+        turnstileToken: turnstileTokenSchema,
+      }))
       .mutation(async ({ input, ctx }) => {
         await verifyTurnstileToken(ctx, input.turnstileToken, "password_reset");
-
+        assertAccountEmailAvailable();
         const email = normalizeEmail(input.email);
-        const canSend = await db.shouldAllowPasswordResetRequest(
-          email,
-          PASSWORD_RESET_MAX_REQUESTS,
-          PASSWORD_RESET_WINDOW_MS
-        );
-
-        if (!canSend) {
-          return { success: true, message: PASSWORD_RESET_RESPONSE };
+        if (await db.shouldAllowPasswordResetRequest(email, PASSWORD_RESET_MAX_REQUESTS, PASSWORD_RESET_WINDOW_MS)) {
+          const user = await db.getRecoverableUserByEmail(email);
+          // Also recover genuine legacy accounts without a local credential.
+          // Multiple matching user records or inconsistent credentials fail closed.
+          if (user) await issueAccountEmail(user, user.loginMethod === "email-pending");
         }
-
-        const credential = await db.getUserCredentialByEmail(email);
-
-        if (!credential) {
-          return { success: true, message: PASSWORD_RESET_RESPONSE };
-        }
-
-        const user = await db.getUserById(credential.userId);
-
-        if (!user) {
-          return { success: true, message: PASSWORD_RESET_RESPONSE };
-        }
-
-        const token = crypto.randomBytes(32).toString("base64url");
-        const tokenHash = hashResetToken(token);
-        const expiresAt = new Date(Date.now() + PASSWORD_RESET_TOKEN_MS);
-
-        await db.createPasswordResetToken({
-          userId: user.id,
-          email,
-          tokenHash,
-          expiresAt,
-        });
-
-        sendPasswordResetEmail({
-          email,
-          resetUrl: createPasswordResetUrl(token),
-        }).catch(error => {
-          console.error("[Auth] Failed to send password reset email:", error);
-        });
-
         return { success: true, message: PASSWORD_RESET_RESPONSE };
       }),
 
     confirmPasswordReset: publicProcedure
-      .input(
-        z.object({
-          token: z.string().min(20),
-          password: z.string().min(8),
-        })
-      )
+      .input(z.object({
+        token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+        password: z.string().min(8).max(1024),
+      }))
       .mutation(async ({ input }) => {
-        const tokenHash = hashResetToken(input.token);
-        const resetToken = await db.getPasswordResetTokenByHash(tokenHash);
-
-        if (
-          !resetToken ||
-          resetToken.usedAt ||
-          resetToken.expiresAt.getTime() <= Date.now()
-        ) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "This reset link is invalid or expired.",
-          });
-        }
-
-        await db.updateUserCredentialPassword(
-          resetToken.userId,
-          hashLocalPassword(input.password)
+        const success = await db.completeVerifiedPasswordReset(
+          hashRecoveryToken(input.token),
+          () => hashVerifiedPassword(input.password)
         );
-        await db.markPasswordResetTokenUsed(resetToken.id);
-        await db.clearLoginFailures(resetToken.email);
-
+        if (!success) throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "This reset link is invalid or expired. Please request a new link.",
+        });
         return { success: true };
       }),
 

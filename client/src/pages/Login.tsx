@@ -30,6 +30,7 @@ export default function Login() {
     try { sessionStorage.removeItem(NEWS_COMMENT_EMAIL_KEY); } catch { /* Storage may be unavailable. */ }
   }, [newsReturn]);
   const [password, setPassword] = useState("");
+  const [registrationMessage, setRegistrationMessage] = useState("");
   const [turnstileToken, setTurnstileToken] = useState("");
   const turnstileRef = useRef<TurnstileWidgetHandle | null>(null);
 
@@ -46,10 +47,10 @@ export default function Login() {
   });
 
   const register = trpc.auth.register.useMutation({
-    onSuccess: async () => {
-      await utils.auth.me.invalidate();
-      toast.success("Account created.");
-      navigate(destination);
+    onSuccess: data => {
+      setRegistrationMessage(data.message);
+      setPassword("");
+      turnstileRef.current?.reset();
     },
     onError: err => {
       turnstileRef.current?.reset();
@@ -67,7 +68,8 @@ export default function Login() {
     }
 
     if (mode === "register") {
-      register.mutate({ name, email, password, turnstileToken });
+      setRegistrationMessage("");
+      register.mutate({ name, email, turnstileToken });
     } else {
       login.mutate({ email, password, turnstileToken });
     }
@@ -90,9 +92,16 @@ export default function Login() {
               ? "Sign in to publish, comment, and manage your profile."
               : newsReturn ? "Create an RTSG account to join the News discussion." : "Create an RTSG account."}
           </p>
+          {mode === "login" && <p className="mt-3 text-xs leading-relaxed text-muted-foreground">For your security, existing accounts must verify their email once using Forgot password.</p>}
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        {registrationMessage && mode === "register" ? (
+          <div className="space-y-4" role="status">
+            <p className="rounded-xl border border-white/10 bg-white/5 p-4 text-sm leading-relaxed">{registrationMessage}</p>
+            <p className="text-sm text-muted-foreground">Check your inbox and spam folder. You will choose your password after verifying your email.</p>
+            <a href="/forgot-password" className="block text-center text-sm text-foreground underline underline-offset-4">Request a new link</a>
+          </div>
+        ) : <form onSubmit={handleSubmit} className="space-y-4">
           {mode === "register" && (
             <div>
               <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2 block">
@@ -122,6 +131,8 @@ export default function Login() {
               <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
               <input
                 type="email"
+                autoComplete="email"
+                maxLength={320}
                 value={email}
                 onChange={e => setEmail(e.target.value)}
                 required
@@ -131,7 +142,7 @@ export default function Login() {
             </div>
           </div>
 
-          <div>
+          {mode === "login" && <div>
             <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2 block">
               Password
             </label>
@@ -142,20 +153,21 @@ export default function Login() {
                 value={password}
                 onChange={e => setPassword(e.target.value)}
                 required
-                minLength={mode === "register" ? 8 : 1}
+                minLength={1}
+                maxLength={1024}
+                autoComplete="current-password"
                 className="w-full pl-10 pr-4 py-3 rounded-xl bg-white/5 border border-white/10 text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary/50 focus:ring-1 focus:ring-primary/30 transition-all"
                 placeholder="••••••••"
               />
             </div>
-            {mode === "login" && (
-              <a
-                href="/forgot-password"
-                className="mt-2 inline-block text-xs text-muted-foreground hover:text-foreground transition-colors"
-              >
-                Forgot password?
-              </a>
-            )}
-          </div>
+            <a
+              href="/forgot-password"
+              className="mt-2 inline-block text-xs text-muted-foreground hover:text-foreground transition-colors"
+            >
+              Forgot password? / Verify existing account
+            </a>
+          </div>}
+          {mode === "register" && <p className="text-sm text-muted-foreground">We'll email a secure link to verify your address and set your password.</p>}
 
           <TurnstileWidget
             key={mode}
@@ -173,15 +185,18 @@ export default function Login() {
               ? "Processing..."
               : mode === "login"
                 ? "Sign In"
-                : "Create Account"}
+                : "Send verification link"}
           </Button>
-        </form>
+        </form>}
 
         <button
           type="button"
+          disabled={isPending}
           onClick={() => {
             setMode(mode === "login" ? "register" : "login");
             setPassword("");
+            setRegistrationMessage("");
+            setTurnstileToken("");
             turnstileRef.current?.reset();
           }}
           className="glitch-hover w-full text-center text-sm text-muted-foreground hover:text-foreground mt-6 transition-colors"

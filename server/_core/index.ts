@@ -46,14 +46,23 @@ async function startServer() {
   registerCodexPublisherApi(app);
   registerStorageProxy(app);
   registerLibraryCovers(app);
+  app.use(["/login", "/forgot-password", "/reset-password"], (_req, res, next) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    next();
+  });
   registerSeoRoutes(app);
   // tRPC API
   app.use(
     "/api/trpc",
     // Let crawlers fetch public rendering data, without indexing raw JSON as
     // a search result. Authentication/authorization remain unchanged.
-    (_req, res, next) => {
+    (req, res, next) => {
       res.setHeader("X-Robots-Tag", "noindex, nofollow");
+      if (/(?:^|[,/])(?:auth|adminAuth)\./.test(req.path)) {
+        res.setHeader("Cache-Control", "private, no-store");
+        res.setHeader("Referrer-Policy", "no-referrer");
+      }
       next();
     },
     createExpressMiddleware({
